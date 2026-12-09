@@ -14,8 +14,6 @@ export type BasketDef = {
   name: string;
   subtitle: string;
   sentence: string; // the formula, in one sentence
-  tint: string;
-  ink: string; // text colour on the tint
   /** Score a token on day d using only data known before day d. */
   metric: (t: TokenData, d: number) => Score | null;
 };
@@ -31,50 +29,41 @@ export const BASKETS: BasketDef[] = [
   {
     id: "money-makers",
     name: "Money Makers",
-    subtitle: "Earn the most per $1 of token",
-    sentence:
-      "Revenue from the last 30 days, scaled to a year, divided by market cap: how much the app earns for every $100 of its token.",
-    tint: "#2D4BFF",
-    ink: "#FFFFFF",
+    subtitle: "Highest revenue per dollar of market cap",
+    sentence: "Annualized 30-day revenue divided by market cap.",
     metric(t, d) {
       const rev30 = sum(t.revenue, d - 30, d, 1);
       const mcap = at(t.mcap, d, 3);
       if (!rev30 || rev30 <= 0 || !mcap) return null;
       const perHundred = ((rev30 * 365) / 30 / mcap) * 100;
-      return { score: perHundred, receipt: `earns $${perHundred.toFixed(perHundred < 10 ? 1 : 0)} a year per $100 · ${usd(rev30)} in 30d` };
+      return { score: perHundred, receipt: `$${perHundred.toFixed(perHundred < 10 ? 1 : 0)}/yr per $100 · ${usd(rev30)} 30d rev` };
     },
   },
   {
     id: "rising-fast",
     name: "Rising Fast",
-    subtitle: "Revenue growing fastest",
-    sentence: "Revenue in the last 90 days compared with the 90 days before. Apps need $250k of revenue in the earlier 90 days to count.",
-    tint: "#B8E62E",
-    ink: "#17150F",
+    subtitle: "Fastest 90-day revenue growth",
+    sentence: "90-day revenue growth vs. the prior 90 days ($250k minimum base).",
     metric(t, d) {
       const now = sum(t.revenue, d - 90, d, 1);
       const before = sum(t.revenue, d - 180, d - 90, 1);
       if (now == null || before == null || before < MIN_PRIOR_REVENUE_90D) return null;
       const growth = now / before - 1;
-      return { score: growth, receipt: `revenue ${signed(growth)} in 90d · ${usd(now)}` };
+      return { score: growth, receipt: `${signed(growth)} 90d rev · ${usd(now)}` };
     },
   },
   {
     id: "most-used",
     name: "Most Used",
-    subtitle: "Holders growing fastest",
-    sentence: "Growth in the number of wallets holding the token over the last 90 days, from CoinGecko's onchain holder counts.",
-    tint: "#FF6A3D",
-    ink: "#17150F",
+    subtitle: "Fastest 90-day holder growth",
+    sentence: "90-day growth in onchain token holders via CoinGecko.",
     metric(t, d) {
       const now = at(t.holders, d, 10);
       const before = at(t.holders, d - 90, 10);
       if (!now || !before) return null;
       const growth = now / before - 1;
       const k = now >= 1e6 ? `${(now / 1e6).toFixed(1)}M` : `${Math.round(now / 1e3)}k`;
-      return { score: growth, receipt: `holders ${signed(growth)} in 90d · ${k} wallets` };
+      return { score: growth, receipt: `${signed(growth)} 90d · ${k} holders` };
     },
   },
 ];
-
-export const basketById = (id: string) => BASKETS.find((b) => b.id === id);

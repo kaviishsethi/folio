@@ -46,3 +46,7 @@ next-env.d.ts
 
 # raw API snapshots (reproducible from scripts/fetch.ts + data/manifest.json)
 /data/cache/
+
+# auto-rebalance enrollments (local server state)
+/data/auto-rebalance.json
+/data/auto-rebalance.json*.tmp

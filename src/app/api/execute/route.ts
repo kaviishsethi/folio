@@ -12,6 +12,7 @@ export async function POST(req: NextRequest) {
     headers: { ...jupHeaders, "content-type": "application/json" },
     body: JSON.stringify({ signedTransaction, requestId }),
     cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
   });
   const body = await res.json().catch(() => ({ status: "Failed", error: `Jupiter ${res.status}` }));
   return NextResponse.json(body, { status: res.ok ? 200 : 502 });

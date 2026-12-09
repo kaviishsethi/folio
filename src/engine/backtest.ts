@@ -116,7 +116,8 @@ export function simulate(ds: Dataset, pick: Picker, months: number[], from: numb
 
 /** Buy and hold SOL from `from`, paying one swap at the start. */
 export function holdSol(ds: Dataset, from: number, cost: number): number[] {
-  const p0 = at(ds.sol, from, 3)!;
+  const p0 = at(ds.sol, from, 3);
+  if (p0 == null || !(p0 > 0)) return new Array(Math.max(0, ds.days - from)).fill(1);
   const out: number[] = [];
   for (let d = from; d < ds.days; d++) out.push(((1 - cost) * (at(ds.sol, d, 3) ?? p0)) / p0);
   return out;

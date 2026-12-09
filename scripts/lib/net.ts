@@ -16,16 +16,8 @@ export const CACHE = join(ROOT, "data/cache", SNAPSHOT);
 
 const CG_BASE = "https://pro-api.coingecko.com/api/v3";
 
-function loadEnv() {
-  const p = join(ROOT, ".env.local");
-  if (!process.env.COINGECKO_API_KEY && existsSync(p)) {
-    for (const line of readFileSync(p, "utf8").split("\n")) {
-      const m = line.match(/^([A-Z_]+)=(.*)$/);
-      if (m) process.env[m[1]] ??= m[2];
-    }
-  }
-}
-loadEnv();
+const envFile = join(ROOT, ".env.local");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -48,8 +40,8 @@ async function getJson(url: string, headers: Record<string, string>, cg: boolean
       continue;
     }
     const body = await res.text();
-    // CoinGecko answers some unknown ids with 4xx + error body; treat as missing.
-    if (res.status === 400 || res.status === 401 || res.status === 422) return { __error: res.status, body };
+    // CoinGecko answers some unknown ids with 400/422; treat as missing, but never cache 401 auth errors.
+    if (res.status === 400 || res.status === 422) return { __error: res.status, body };
     throw new Error(`${res.status} ${url}: ${body.slice(0, 200)}`);
   }
   throw new Error(`gave up: ${url}`);

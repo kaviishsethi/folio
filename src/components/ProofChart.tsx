@@ -1,74 +1,106 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { pct, shortDate } from "@/lib/format";
+import s from "./Proof.module.css";
 
 type P = { t: number; basket: number; sol: number; ew: number };
-const W = 320;
-const H = 150;
-const PAD = { l: 4, r: 64, t: 8, b: 8 };
+const W = 640;
+const H = 220;
+const PAD = { l: 2, r: 2, t: 10, b: 10 };
 const SERIES = [
-  { key: "basket", label: "Basket", color: "#2D4BFF", dash: "", width: 2 },
-  { key: "sol", label: "SOL", color: "#17150F", dash: "", width: 1.5 },
-  { key: "ew", label: "All app tokens", color: "#7A7466", dash: "4 3", width: 1.5 },
+  { key: "basket", label: "Basket", color: "#2355FF", dash: "", width: 2.25 },
+  { key: "sol", label: "SOL", color: "#0B0D12", dash: "", width: 1.5 },
+  { key: "ew", label: "Mix", color: "#8A909C", dash: "5 4", width: 1.5 },
 ] as const;
 
 /** Growth of $1: the basket against SOL and the equal-weighted mix. Log scale, one axis. */
 export function ProofChart({ points, name }: { points: P[]; name: string }) {
   const [hover, setHover] = useState<number | null>(null);
-  const all = points.flatMap((p) => [p.basket, p.sol, p.ew]).filter((v) => v > 0);
-  const lo = Math.log(Math.min(...all));
-  const hi = Math.log(Math.max(...all));
-  const x = (i: number) => PAD.l + (i / (points.length - 1)) * (W - PAD.l - PAD.r);
-  const y = (v: number) => PAD.t + (1 - (Math.log(Math.max(v, 1e-6)) - lo) / (hi - lo || 1)) * (H - PAD.t - PAD.b);
-  const path = (k: "basket" | "sol" | "ew") => points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
-  const last = points[points.length - 1];
+  const n = points.length;
+  const geom = useMemo(() => {
+    if (n < 2) return null;
+    let loVal = 1;
+    let hiVal = 1;
+    for (const p of points) {
+      for (const v of [p.basket, p.sol, p.ew]) {
+        if (v > 0) {
+          if (v < loVal) loVal = v;
+          if (v > hiVal) hiVal = v;
+        }
+      }
+    }
+    const lo = Math.log(loVal);
+    const hi = Math.log(hiVal);
+    const span = hi - lo || 1;
+    const x = (i: number) => PAD.l + (i / Math.max(1, n - 1)) * (W - PAD.l - PAD.r);
+    const y = (v: number) => PAD.t + (1 - (Math.log(Math.max(v, 1e-6)) - lo) / span) * (H - PAD.t - PAD.b);
+    const paths = {
+      basket: points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.basket).toFixed(1)}`).join(""),
+      sol: points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.sol).toFixed(1)}`).join(""),
+      ew: points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.ew).toFixed(1)}`).join(""),
+    };
+    return { x, y, paths };
+  }, [points, n]);
+  const clamp = (i: number) => Math.max(0, Math.min(n - 1, i));
 
-  // End labels: keep them at least 12px apart.
-  const ends = SERIES.map((s) => ({ ...s, y: y(last[s.key]), v: last[s.key] })).sort((a, b) => a.y - b.y);
-  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 12);
-
-  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
+  const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * W;
-    const i = Math.round(((px - PAD.l) / (W - PAD.l - PAD.r)) * (points.length - 1));
-    setHover(Math.max(0, Math.min(points.length - 1, i)));
+    setHover(clamp(Math.round(((px - PAD.l) / (W - PAD.l - PAD.r)) * (n - 1))));
   };
-  const h = hover != null ? points[hover] : null;
+  const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
+    const step = e.shiftKey ? 8 : 1;
+    if (e.key === "ArrowLeft") setHover((h) => clamp((h ?? n - 1) - step));
+    else if (e.key === "ArrowRight") setHover((h) => clamp((h ?? n - 1) + step));
+    else if (e.key === "Escape") setHover(null);
+    else return;
+    e.preventDefault();
+  };
+
+  if (!geom) return null;
+  const { x, y, paths } = geom;
+  const i = hover ?? n - 1;
+  const p = points[i];
 
   return (
-    <figure className="proof-chart">
+    <figure className={s.chart}>
+      <div className={s.readout}>
+        <span className={s.readDate}>{hover == null ? `Latest · ${shortDate(p.t)}` : shortDate(p.t)}</span>
+        {SERIES.map((sr) => (
+          <span key={sr.key} className={s.readItem}>
+            <i className={s.key} data-dash={!!sr.dash} style={{ color: sr.color }} aria-hidden />
+            {sr.label}
+            <b className={p[sr.key] >= 1 ? "up" : "dn"}>{pct(p[sr.key] - 1, 0)}</b>
+          </span>
+        ))}
+      </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         width="100%"
         role="img"
-        aria-label={`${name}: growth of $1 against SOL and all Solana app tokens`}
+        tabIndex={0}
+        aria-label={`${name}: growth of $1 against SOL and all Solana app tokens. Use arrow keys to inspect dates.`}
         onPointerMove={onMove}
         onPointerDown={onMove}
         onPointerLeave={() => setHover(null)}
+        onKeyDown={onKey}
+        onBlur={() => setHover(null)}
       >
-        <line x1={PAD.l} x2={W - PAD.r} y1={y(1)} y2={y(1)} stroke="#17150F" strokeOpacity=".15" />
-        {SERIES.map((s) => (
-          <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth={s.width} strokeDasharray={s.dash} strokeLinejoin="round" />
+        <line x1={PAD.l} x2={W - PAD.r} y1={y(1)} y2={y(1)} stroke="#0B0D12" strokeOpacity=".12" strokeDasharray="2 3" />
+        <text x={PAD.l + 2} y={y(1) - 5} fontSize="10.5" fill="#8A909C" className="mono">$1</text>
+        {[...SERIES].reverse().map((sr) => (
+          <path key={sr.key} d={paths[sr.key]} fill="none" stroke={sr.color} strokeWidth={sr.width} strokeDasharray={sr.dash} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         ))}
-        {ends.map((s) => (
-          <text key={s.key} x={W - PAD.r + 6} y={s.y + 3.5} fontSize="9.5" className="mono" fill="#17150F">
-            {s.label === "Basket" ? "Basket" : s.label === "SOL" ? "SOL" : "Mix"} {pct(s.v - 1, 0)}
-          </text>
-        ))}
-        {h && hover != null && (
-          <>
-            <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={H - PAD.b} stroke="#17150F" strokeOpacity=".4" />
-            {SERIES.map((s) => (
-              <circle key={s.key} cx={x(hover)} cy={y(h[s.key])} r="3.5" fill={s.color} stroke="#fff" strokeWidth="1.5" />
+        {hover != null && (
+          <g>
+            <line x1={x(hover)} x2={x(hover)} y1={PAD.t - 6} y2={H - PAD.b + 6} stroke="#0B0D12" strokeOpacity=".28" vectorEffect="non-scaling-stroke" />
+            {SERIES.map((sr) => (
+              <circle key={sr.key} cx={x(hover)} cy={y(p[sr.key])} r="4" fill={sr.color} stroke="#fff" strokeWidth="2" />
             ))}
-          </>
+          </g>
         )}
       </svg>
-      <figcaption className="mono small dim proof-tip">
-        {h
-          ? `${shortDate(h.t)} · basket ${pct(h.basket - 1, 0)} · SOL ${pct(h.sol - 1, 0)} · mix ${pct(h.ew - 1, 0)}`
-          : "Growth of $1, log scale. Mix = every liquid Solana app token, equal weight."}
-      </figcaption>
+      <figcaption className={s.caption}>Log scale. Mix = equal-weighted liquid Solana app tokens.</figcaption>
     </figure>
   );
 }

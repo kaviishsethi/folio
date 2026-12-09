@@ -1,0 +1,28 @@
+import { HttpError, errorResponse, verifyPrivyRequest } from "@/server/privy";
+import { listEnrollments } from "@/server/rebalance-store";
+import { runAutoRebalanceForEnrollment } from "@/server/rebalancer";
+import type { RebalanceRunResult } from "@/lib/rebalance-types";
+
+// POST /api/rebalance/run {basketId?} → rebalance one enrolled basket now, or all of this user's enabled ones.
+export async function POST(req: Request) {
+  try {
+    const { userId, wallet } = await verifyPrivyRequest(req);
+    if (!wallet) throw new HttpError(400, "No Solana embedded wallet on this account");
+    const { basketId } = (await req.json().catch(() => ({}))) as { basketId?: unknown };
+    if (basketId !== undefined && typeof basketId !== "string") throw new HttpError(400, "bad basketId");
+    const mine = await listEnrollments((e) => e.userId === userId && (basketId ? e.basketId === basketId : e.enabled));
+    if (basketId && mine.length === 0) throw new HttpError(404, "Not enrolled in this basket");
+    const results: RebalanceRunResult[] = [];
+    for (const e of mine) {
+      // Only ever trade the wallet Privy says this user owns right now.
+      if (e.walletId !== wallet.id || e.walletAddress !== wallet.address) {
+        results.push({ basketId: e.basketId, walletAddress: e.walletAddress, status: "error", summary: "Enrolled with a different wallet; enroll again", swapUsd: 0, swaps: [] });
+        continue;
+      }
+      results.push(await runAutoRebalanceForEnrollment(e, "manual"));
+    }
+    return Response.json({ ok: true, results });
+  } catch (e) {
+    return errorResponse(e);
+  }
+}

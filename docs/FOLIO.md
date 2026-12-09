@@ -1,4 +1,4 @@
-# receipts. — session handoff
+# folio — initial handoff (formerly receipts.)
 
 Crypto baskets built on fundamentals, and each one is tested in public.
 

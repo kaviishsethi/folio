@@ -3,10 +3,12 @@ import { cacheLife } from "next/cache";
 import bf from "../../data/baskets.json";
 import lf from "../../data/live.json";
 import { BASKETS } from "@/engine/baskets";
+import type { StrategyGroup } from "@/engine/strategies";
 import { holdSol, simulate, type Picker } from "@/engine/backtest";
 import { DAY, type Dataset, type TokenData } from "@/engine/types";
 import type { BasketsFile, LiveFile, TokenMeta } from "@/data/schema";
-import { dailyPrices } from "./coingecko";
+import { cgPool, dailyPrices } from "./coingecko";
+import { computeStrategies } from "./strategies";
 
 const backtest = bf as unknown as BasketsFile;
 const live = lf as unknown as LiveFile;
@@ -16,23 +18,26 @@ export type Row = TokenMeta & { id: string; weight: number; receipt: string; pri
 
 export type BasketView = {
   id: string;
+  kind: "fundamental" | "strategy";
+  group?: StrategyGroup;
+  cadence: string;
+  source: string;
   name: string;
   subtitle: string;
   sentence: string;
-  tint: string;
-  ink: string;
-  month: string; // rebalance date of the current picks
+  month: string; // rebalance date of the current picks (ISO YYYY-MM-DD)
   rows: Row[];
   sol: number; // weight held in SOL
   out: { id: string; symbol: string; receipt: string }[];
-  series: Point[]; // backtest then live, one point per day
-  liveFrom: number; // ms; points at or after this are the live record
-  test: BasketsFile["baskets"][number]["stats"] & { from: string; months: number };
-  live: { basket: number; sol: number; ew: number } | null; // returns since launch
+  series: Point[]; // backtest+live for fundamentals, or 30d current-mix reference for live strategies
+  liveFrom: number; // ms; points at or after this are live
+  test: (BasketsFile["baskets"][number]["stats"] & { from: string; months: number }) | null;
+  live: { basket: number; sol: number; ew: number } | null; // returns since launch (fundamental baskets only)
 };
 
 export type LiveState = {
   baskets: BasketView[];
+  tokens: Record<string, TokenMeta>;
   since: string;
   solPrice: number;
   cost: number;
@@ -51,20 +56,21 @@ async function computeLive(): Promise<LiveState> {
     for (const id of m.equalWeight) ids.add(id);
   }
   const days = Math.floor((Date.now() - since) / DAY) + 1;
-  const charts = await Promise.all(
-    [...ids].map(async (id) => {
-      const arr: (number | null)[] = new Array(days).fill(null);
-      try {
-        for (const [ts, p] of await dailyPrices(id, since)) {
-          const d = Math.floor((ts - since) / DAY);
-          if (d >= 0 && d < days) arr[d] = p;
-        }
-      } catch {
-        // a missing chart leaves the token at its last known price (or 0)
+  const rawCharts = new Map<string, [number, number][]>();
+  const charts = await cgPool([...ids], 8, async (id) => {
+    const arr: (number | null)[] = new Array(days).fill(null);
+    try {
+      const pts = await dailyPrices(id, since);
+      rawCharts.set(id, pts);
+      for (const [ts, p] of pts) {
+        const d = Math.floor((ts - since) / DAY);
+        if (d >= 0 && d < days) arr[d] = p;
       }
-      return [id, arr] as const;
-    }),
-  );
+    } catch {
+      // a missing chart leaves the token at its last known price (or 0)
+    }
+    return [id, arr] as const;
+  });
   const prices = new Map(charts);
   const empty: (number | null)[] = [];
   const ds: Dataset = {
@@ -72,12 +78,27 @@ async function computeLive(): Promise<LiveState> {
     start: live.since,
     days,
     sol: prices.get("solana")!,
-    tokens: [...ids].filter((id) => id !== "solana").map(
-      (id): TokenData => ({
-        id, symbol: "", name: "", mint: "", decimals: null, image: null, delisted: false, apps: [],
-        totalSupply: null, maxSupply: null, price: prices.get(id)!, mcap: empty, volume: empty, revenue: empty, holders: empty,
-      }),
-    ),
+    tokens: [...ids]
+      .filter((id) => id !== "solana")
+      .map(
+        (id): TokenData => ({
+          id,
+          symbol: "",
+          name: "",
+          mint: "",
+          decimals: null,
+          image: null,
+          delisted: false,
+          apps: [],
+          totalSupply: null,
+          maxSupply: null,
+          price: prices.get(id)!,
+          mcap: empty,
+          volume: empty,
+          revenue: empty,
+          holders: empty,
+        }),
+      ),
   };
   // Frozen months, each effective from max(its date, launch day).
   const months = live.months.map((m) => ({ ...m, day: Math.max(0, Math.floor((startOf(m.date) - since) / DAY)) }));
@@ -93,6 +114,7 @@ async function computeLive(): Promise<LiveState> {
   });
   const sol = holdSol(ds, 0, backtest.cost);
   const solNow = [...ds.sol].reverse().find((x) => x != null) ?? 0;
+  if (!(solNow > 0)) throw new Error("CoinGecko SOL price unavailable; refusing to cache broken state");
   const priceNow = (id: string) => [...(prices.get(id) ?? [])].reverse().find((x) => x != null) ?? null;
   const ret = (xs: number[]) => (xs.length ? xs[xs.length - 1] - 1 : 0);
 
@@ -127,11 +149,12 @@ async function computeLive(): Promise<LiveState> {
       .filter((_, i, a) => i % 7 === 0 || i === a.length - 1);
     baskets.push({
       id: def.id,
+      kind: "fundamental",
+      cadence: "Monthly",
+      source: "CoinGecko · DefiLlama",
       name: def.name,
       subtitle: def.subtitle,
       sentence: def.sentence,
-      tint: def.tint,
-      ink: def.ink,
       month: latest.date,
       rows: cur.holdings.map((h) => ({ ...backtest.tokens[h.id], id: h.id, weight: h.weight, receipt: h.receipt, price: priceNow(h.id) })),
       sol: cur.sol,
@@ -142,8 +165,16 @@ async function computeLive(): Promise<LiveState> {
       live: nav.length > 1 ? { basket: ret(nav), sol: ret(sol), ew: ret(ew) } : null,
     });
   }
+
+  // Compute live CoinGecko-powered strategies; throw on outage so `"use cache"` serves the last good snapshot.
+  const longCharts = new Map([...rawCharts.entries()].filter(([, pts]) => pts.length >= 28));
+  const strat = await computeStrategies(backtest.tokens, longCharts);
+  baskets.push(...strat.views);
+  const mergedTokens: Record<string, TokenMeta> = { ...strat.tokens, ...backtest.tokens };
+
   return {
     baskets,
+    tokens: mergedTokens,
     since: live.since,
     solPrice: solNow,
     cost: backtest.cost,
@@ -153,12 +184,11 @@ async function computeLive(): Promise<LiveState> {
   };
 }
 
-/** Live state for every basket. Cached 15 minutes; CoinGecko is called at most that often. */
+/** Live state for every basket and strategy. Cached 15 minutes; CoinGecko is called at most that often. */
 export async function getLive(): Promise<LiveState> {
   "use cache";
   cacheLife({ stale: 300, revalidate: 900, expire: 86_400 });
   return computeLive();
 }
 
-export const tokenMeta = (id: string) => backtest.tokens[id];
 export const allTokens = () => backtest.tokens;

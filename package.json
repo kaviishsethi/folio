@@ -1,5 +1,5 @@
 {
-  "name": "receipts",
+  "name": "folio",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,15 +12,28 @@
     "data:checks": "node scripts/checks.ts",
     "data:build": "node scripts/build.ts",
     "data": "npm run data:fetch && npm run data:checks && npm run data:build && npm run data:freeze",
-    "data:freeze": "node scripts/freeze.ts"
+    "data:freeze": "node scripts/freeze.ts",
+    "rebalance:run": "node scripts/rebalance-cron.ts",
+    "privy:setup": "node scripts/privy-setup.ts"
   },
   "dependencies": {
+    "@privy-io/node": "^0.43.0",
+    "@privy-io/react-auth": "^3.53.0",
+    "@solana-program/memo": "^0.12.0",
+    "@solana-program/system": "^0.13.0",
+    "@solana-program/token": "^0.15.0",
+    "@solana/kit": "^7.1.1",
     "@solana/wallet-adapter-base": "^0.9.28",
     "@solana/wallet-adapter-react": "^0.15.40",
     "@solana/web3.js": "^1.99.0",
+    "@stripe/stripe-js": "^1.54.2",
+    "cmdk": "^1.1.1",
+    "lucide-react": "^1.89.0",
+    "motion": "^15.0.2",
     "next": "16.5.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "sonner": "^2.0.8"
   },
   "devDependencies": {
     "@types/node": "^20",

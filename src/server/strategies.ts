@@ -1,0 +1,474 @@
+import "server-only";
+import { STRATEGIES, type StrategyDef } from "@/engine/strategies";
+import { targetWeights, type Scored } from "@/engine/weights";
+import { DAY } from "@/engine/types";
+import type { TokenMeta } from "@/data/schema";
+import {
+  cachedMemeIds,
+  cachedSolanaMints,
+  cachedStablecoinIds,
+  cgPool,
+  coinSentiment,
+  dailyPrices,
+  marketCategory,
+  solanaTokensMulti,
+  solanaTrendingPools,
+  type MarketCoin,
+  type TrendingPoolRow,
+} from "./coingecko";
+import type { BasketView, Point, Row } from "./live";
+
+const usdCompact = (x: number) =>
+  x >= 1e9 ? `$${(x / 1e9).toFixed(1)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : `$${Math.round(x / 1e3)}k`;
+
+const signedPct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}%`;
+
+const EXPLICIT_EXCLUDED_IDS = new Set([
+  "solana",
+  "wrapped-solana",
+  "bitcoin",
+  "wrapped-bitcoin",
+  "coinbase-wrapped-btc",
+  "ignition-fbtc",
+  "lombard-staked-btc",
+  "zeus-network-zbtc",
+  "tbtc",
+  "ethereum",
+  "weth",
+  "wrapped-steth",
+  "coinbase-wrapped-staked-eth",
+  "jito-staked-sol",
+  "msol",
+  "jupiter-staked-sol",
+  "binance-staked-sol",
+  "bybit-staked-sol",
+  "marinade-staked-sol",
+  "blazestake-staked-sol",
+  "sanctum-infinity",
+  "drift-staked-sol",
+  "helius-staked-sol",
+  "bonk-staked-sol",
+  "solblaze",
+  "lido-staked-sol",
+  "jupiter-perpetuals-liquidity-provider-token",
+  "hastra-prime",
+  "starknet",
+]);
+
+function isExcludedAsset(c: { id: string; symbol: string; name: string }, stableIds: Set<string>): boolean {
+  const id = (c.id || "").toLowerCase();
+  const sym = (c.symbol || "").toLowerCase();
+  const name = (c.name || "").toLowerCase();
+  if (stableIds.has(id) || EXPLICIT_EXCLUDED_IDS.has(id)) return true;
+  if (
+    /^(sol|wsol|btc|wbtc|cbbtc|fbtc|tbtc|zbtc|eth|weth|usdc|usdt|usds|usd1|usdg|usde|usdy|pyusd|fdusd|dai|eurc|jlp|msol|jitosol|jupsol|bnsol|bbsol|inf|bsol|dsol|hsol)$/i.test(
+      sym,
+    )
+  ) {
+    return true;
+  }
+  if (/(usd|eurc|wrapped|staked|bridged|securities|tokenized|xstock|gold|silver|treasury|yield|perp.*lp|\bjlp\b)/i.test(`${id} ${name}`)) {
+    return true;
+  }
+  return false;
+}
+
+type EnrichedCoin = MarketCoin & {
+  mint: string;
+  decimals: number;
+  dexReserveUsd: number;
+  dexVol24Usd: number;
+};
+
+/** Compute a 30-day weighted current-mix price curve normalized to 1.0 on day 0. */
+function buildMixSeries(
+  rows: { id: string; weight: number }[],
+  solWeight: number,
+  charts: Map<string, [number, number][]>,
+  nowMs: number,
+): Point[] {
+  const DAYS = 31;
+  const startDay = Math.floor(nowMs / DAY) * DAY - (DAYS - 1) * DAY;
+
+  // Map each token's prices onto daily buckets [0..DAYS-1] with carry-forward.
+  const aligned = new Map<string, number[]>();
+  const needed = new Set(rows.map((r) => r.id));
+  if (solWeight > 0) needed.add("solana");
+
+  for (const id of needed) {
+    const raw = charts.get(id) ?? [];
+    if (raw.length < 2) continue;
+    const buckets: (number | null)[] = new Array(DAYS).fill(null);
+    for (const [ts, price] of raw) {
+      if (!Number.isFinite(price) || price <= 0) continue;
+      const idx = Math.floor((ts - startDay) / DAY);
+      if (idx >= 0 && idx < DAYS) buckets[idx] = price;
+    }
+    // Forward-fill then back-fill small gaps so newly listed tokens don't produce NaN.
+    let last: number | null = null;
+    for (let i = 0; i < DAYS; i++) {
+      if (buckets[i] != null) last = buckets[i];
+      else if (last != null) buckets[i] = last;
+    }
+    const firstValid = buckets.find((x) => x != null) ?? null;
+    if (firstValid == null) continue;
+    for (let i = 0; i < DAYS; i++) {
+      if (buckets[i] == null) buckets[i] = firstValid;
+    }
+    aligned.set(id, buckets as number[]);
+  }
+
+  const parts: { series: number[]; weight: number }[] = [];
+  for (const r of rows) {
+    const s = aligned.get(r.id);
+    if (s) parts.push({ series: s, weight: r.weight });
+  }
+  if (solWeight > 0) {
+    const s = aligned.get("solana");
+    if (s) parts.push({ series: s, weight: solWeight });
+  }
+  if (parts.length === 0) return [];
+
+  const totalW = parts.reduce((a, p) => a + p.weight, 0) || 1;
+  const out: Point[] = [];
+  for (let d = 0; d < DAYS; d++) {
+    let val = 0;
+    for (const p of parts) {
+      val += (p.weight / totalW) * (p.series[d] / p.series[0]);
+    }
+    out.push({ t: startDay + d * DAY, v: val });
+  }
+  return out;
+}
+
+export async function computeStrategies(
+  existingTokens: Record<string, TokenMeta>,
+  existingCharts?: Map<string, [number, number][]>,
+): Promise<{ views: BasketView[]; tokens: Record<string, TokenMeta> }> {
+  const [
+    solMints,
+    stableList,
+    cachedMemes,
+    solEco1,
+    solEco2,
+    solMemes,
+    defi,
+    depin,
+    ai,
+    trendingPools,
+  ] = await Promise.all([
+    cachedSolanaMints(),
+    cachedStablecoinIds(),
+    cachedMemeIds(),
+    marketCategory("solana-ecosystem", 150, 1),
+    marketCategory("solana-ecosystem", 150, 2).catch(() => [] as MarketCoin[]),
+    marketCategory("solana-meme-coins", 60, 1).catch(() => [] as MarketCoin[]),
+    marketCategory("decentralized-finance-defi", 250, 1).catch(() => [] as MarketCoin[]),
+    marketCategory("depin", 150, 1).catch(() => [] as MarketCoin[]),
+    marketCategory("artificial-intelligence", 150, 1).catch(() => [] as MarketCoin[]),
+    solanaTrendingPools().catch(() => [] as TrendingPoolRow[]),
+  ]);
+
+  if (solEco1.length === 0) throw new Error("CoinGecko solana-ecosystem feed returned empty");
+
+  const stableIds = new Set(stableList);
+  const memeIds = new Set([...solMemes.map((m) => m.id), ...cachedMemes]);
+  const sol30d = solEco1.find((c) => c.id === "solana")?.price_change_percentage_30d_in_currency ?? 0;
+
+  // Deduplicate candidate market coins with Solana SPL mints to batch-check onchain DEX liquidity & decimals.
+  // Keep lower volume threshold ($25k) for AI/DePIN so valid sector picks aren't pre-filtered before liquidity checks.
+  const candidateMap = new Map<string, MarketCoin & { mint: string }>();
+  const addCandidates = (list: MarketCoin[], minVol: number, cap: number) => {
+    let added = 0;
+    for (const c of list) {
+      const mint = solMints[c.id];
+      if (!mint || isExcludedAsset(c, stableIds)) continue;
+      if ((c.total_volume ?? 0) < minVol) continue;
+      if (!candidateMap.has(c.id)) candidateMap.set(c.id, { ...c, mint });
+      if (++added >= cap) break;
+    }
+  };
+  addCandidates([...solEco1, ...solEco2], 250_000, 120);
+  addCandidates(solMemes, 50_000, 40);
+  addCandidates(defi, 50_000, 40);
+  addCandidates(depin, 25_000, 40);
+  addCandidates(ai, 25_000, 40);
+
+  const onchainByMint = await solanaTokensMulti([...candidateMap.values()].map((c) => c.mint));
+
+  const enrich = (c: MarketCoin): EnrichedCoin | null => {
+    const mint = solMints[c.id];
+    if (!mint || isExcludedAsset(c, stableIds)) return null;
+    const oc = onchainByMint[mint];
+    return {
+      ...c,
+      symbol: (c.symbol || "").toUpperCase(),
+      mint,
+      decimals: oc?.decimals ?? existingTokens[c.id]?.decimals ?? 6,
+      dexReserveUsd: Number(oc?.total_reserve_in_usd ?? 0),
+      dexVol24Usd: Number(oc?.volume_usd?.h24 ?? 0),
+    };
+  };
+
+  const isLiquidSol = (t: EnrichedCoin | null, minRes = 150_000, minVol = 50_000): t is EnrichedCoin =>
+    t != null && t.dexReserveUsd >= minRes && t.dexVol24Usd >= minVol;
+
+  const dedupeById = (arr: EnrichedCoin[]) => {
+    const seen = new Set<string>();
+    return arr.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+  };
+
+  const ecoLiquid = dedupeById(
+    [...solEco1, ...solEco2]
+      .filter((c) => (c.total_volume ?? 0) >= 500_000)
+      .map(enrich)
+      .filter((t) => isLiquidSol(t)),
+  );
+
+  // Clean liquid trending pools (GeckoTerminal)
+  const cleanPools = trendingPools.filter(
+    (p) => !isExcludedAsset(p, stableIds) && p.reserveUsd >= 150_000 && p.vol24Usd >= 200_000,
+  );
+
+  // Fetch CoinGecko community sentiment for top 18 liquid Solana ecosystem tokens (bounded pool).
+  const sentimentCandidates = ecoLiquid.slice(0, 18);
+  const sentimentData = await cgPool(sentimentCandidates, 8, async (t) => ({ coin: t, sent: await coinSentiment(t.id) }));
+
+  // Build scored picks for each of the 8 strategies.
+  const metaPool = new Map<string, TokenMeta & { price: number | null }>();
+  const registerCoin = (t: EnrichedCoin) => {
+    if (!metaPool.has(t.id)) {
+      const smallImg = t.image ? t.image.replace("/large/", "/small/") : null;
+      metaPool.set(t.id, {
+        symbol: t.symbol,
+        name: t.name,
+        mint: t.mint,
+        decimals: t.decimals,
+        image: smallImg ?? existingTokens[t.id]?.image ?? null,
+        price: t.current_price ?? null,
+      });
+    }
+  };
+  const registerPool = (p: TrendingPoolRow) => {
+    const prev = metaPool.get(p.id);
+    if (!prev) {
+      const mkt = candidateMap.get(p.id);
+      const mktImg = mkt?.image ? mkt.image.replace("/large/", "/small/") : null;
+      metaPool.set(p.id, {
+        symbol: p.symbol,
+        name: p.name,
+        mint: p.mint,
+        decimals: p.decimals ?? existingTokens[p.id]?.decimals ?? 6,
+        image: p.image ?? mktImg ?? existingTokens[p.id]?.image ?? null,
+        price: p.price ?? mkt?.current_price ?? null,
+      });
+    }
+  };
+
+  const scoredByStrategy = new Map<string, Scored[]>();
+
+  // 1. Trending on Solana (GeckoTerminal liquid DEX volume)
+  {
+    const scored: Scored[] = [];
+    for (const p of cleanPools) {
+      registerPool(p);
+      scored.push({
+        id: p.id,
+        score: p.vol24Usd,
+        receipt: `${usdCompact(p.vol24Usd)} 24h DEX vol · ${usdCompact(p.reserveUsd)} pool liq`,
+      });
+    }
+    scoredByStrategy.set("trending-solana", scored);
+  }
+
+  // 2. Crowd Bullish (CoinGecko community sentiment * log10(watchlist))
+  {
+    const scored: Scored[] = [];
+    for (const { coin, sent } of sentimentData) {
+      if (!sent || sent.upPct == null || sent.upPct < 55) continue;
+      registerCoin(coin);
+      const watchK = sent.watchlist >= 1000 ? `${Math.round(sent.watchlist / 1000)}k` : `${sent.watchlist}`;
+      scored.push({
+        id: coin.id,
+        score: sent.upPct * Math.log10(Math.max(10, sent.watchlist)),
+        receipt: `${Math.round(sent.upPct)}% bullish · ${watchK} watchlists`,
+      });
+    }
+    scoredByStrategy.set("crowd-sentiment", scored);
+  }
+
+  // 3. Relative Strength (30d excess return vs SOL, mcap >= $25M)
+  {
+    const scored: Scored[] = [];
+    for (const t of ecoLiquid) {
+      const r30 = t.price_change_percentage_30d_in_currency;
+      if ((t.market_cap ?? 0) < 25_000_000 || r30 == null) continue;
+      const spread = r30 - sol30d;
+      if (spread <= 0) continue;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: spread,
+        receipt: `${signedPct(r30)} in 30d · +${Math.round(spread)}pp vs SOL`,
+      });
+    }
+    scoredByStrategy.set("solana-momentum", scored);
+  }
+
+  // 4. Net Buyer Flow (GeckoTerminal onchain 24h buy-ratio > 50%, >= 500 trades)
+  {
+    const scored: Scored[] = [];
+    for (const p of cleanPools) {
+      const txs = p.buys24 + p.sells24;
+      if (txs < 500 || p.buyRatio <= 0.5) continue;
+      registerPool(p);
+      scored.push({
+        id: p.id,
+        score: (p.buyRatio - 0.5) * 100,
+        receipt: `${(p.buyRatio * 100).toFixed(1)}% buys · ${p.buys24.toLocaleString("en-US")}B / ${p.sells24.toLocaleString("en-US")}S`,
+      });
+    }
+    scoredByStrategy.set("buyer-flow", scored);
+  }
+
+  // 5. Fair Float (non-meme Solana tokens, >= 70% circulating of FDV, weighted by mcap)
+  {
+    const scored: Scored[] = [];
+    for (const t of ecoLiquid) {
+      if (memeIds.has(t.id) || !t.market_cap || !t.fully_diluted_valuation || t.fully_diluted_valuation <= 0) continue;
+      const fl = t.market_cap / t.fully_diluted_valuation;
+      if (fl < 0.7 || fl > 1.05) continue;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: t.market_cap,
+        receipt: `${Math.min(100, Math.round(fl * 100))}% unlocked · ${usdCompact(t.market_cap)} mcap`,
+      });
+    }
+    scoredByStrategy.set("fair-float", scored);
+  }
+
+  // 6. Solana DeFi (CoinGecko DeFi category with verified onchain Solana DEX liquidity)
+  {
+    const scored: Scored[] = [];
+    const list = dedupeById(defi.map(enrich).filter((t) => isLiquidSol(t)));
+    for (const t of list) {
+      if (!t.market_cap) continue;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: t.market_cap,
+        receipt: `${usdCompact(t.market_cap)} mcap · ${usdCompact(t.dexReserveUsd)} DEX liq`,
+      });
+    }
+    scoredByStrategy.set("solana-defi", scored);
+  }
+
+  // 7. Solana AI & DePIN (CoinGecko AI + DePIN categories with active Solana SPL pools)
+  {
+    const scored: Scored[] = [];
+    const list = dedupeById([...depin, ...ai].map(enrich).filter((t) => isLiquidSol(t, 100_000, 25_000)));
+    for (const t of list) {
+      if (!t.market_cap) continue;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: t.market_cap,
+        receipt: `${usdCompact(t.market_cap)} mcap · ${usdCompact(t.dexReserveUsd)} DEX liq`,
+      });
+    }
+    scoredByStrategy.set("solana-ai-depin", scored);
+  }
+
+  // 8. Solana Memes (CoinGecko Solana Meme category with deep onchain liquidity)
+  {
+    const scored: Scored[] = [];
+    const list = dedupeById(solMemes.map(enrich).filter((t) => isLiquidSol(t)));
+    for (const t of list) {
+      if (!t.market_cap) continue;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: t.market_cap,
+        receipt: `${usdCompact(t.market_cap)} mcap · ${usdCompact(t.total_volume ?? 0)} 24h vol`,
+      });
+    }
+    scoredByStrategy.set("solana-memes", scored);
+  }
+
+  // Resolve target weights for every strategy and collect unique token IDs for 30d mix charts.
+  const built: { def: StrategyDef; rows: Row[]; sol: number }[] = [];
+  const chartIds = new Set<string>();
+  const tokens: Record<string, TokenMeta> = {};
+
+  for (const def of STRATEGIES) {
+    const scored = scoredByStrategy.get(def.id) ?? [];
+    const target = targetWeights(scored);
+    if (target.holdings.length === 0) continue;
+    const rows: Row[] = [];
+    for (const h of target.holdings) {
+      const m = metaPool.get(h.id);
+      if (!m) continue;
+      tokens[h.id] = {
+        symbol: m.symbol,
+        name: m.name,
+        mint: m.mint,
+        decimals: m.decimals,
+        image: m.image,
+      };
+      rows.push({
+        id: h.id,
+        symbol: m.symbol,
+        name: m.name,
+        mint: m.mint,
+        decimals: m.decimals,
+        image: m.image,
+        weight: h.weight,
+        receipt: h.receipt,
+        price: m.price,
+      });
+      chartIds.add(h.id);
+    }
+    if (target.sol > 0) chartIds.add("solana");
+    if (rows.length > 0) built.push({ def, rows, sol: target.sol });
+  }
+
+  // Fetch 31-day daily price charts (6h cached) once per unique token not already present in existingCharts.
+  const nowMs = Date.now();
+  const from30d = nowMs - 31 * DAY;
+  const charts = new Map<string, [number, number][]>(existingCharts ?? []);
+  const toFetch = [...chartIds].filter((id) => !charts.has(id));
+  await cgPool(toFetch, 8, async (id) => {
+    try {
+      charts.set(id, await dailyPrices(id, from30d));
+    } catch {
+      // Missing chart leaves token out of the reference curve without breaking the strategy.
+    }
+  });
+
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const views: BasketView[] = built.map(({ def, rows, sol }) => {
+    const series = buildMixSeries(rows, sol, charts, nowMs);
+    const liveFrom = series[0]?.t ?? nowMs;
+    return {
+      id: def.id,
+      kind: "strategy",
+      group: def.group,
+      cadence: def.cadence,
+      source: def.source,
+      name: def.name,
+      subtitle: def.subtitle,
+      sentence: def.sentence,
+      month: todayIso,
+      rows,
+      sol,
+      out: [],
+      series,
+      liveFrom,
+      test: null,
+      live: null,
+    };
+  });
+
+  return { views, tokens };
+}

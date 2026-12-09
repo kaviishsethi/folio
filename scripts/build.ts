@@ -39,6 +39,7 @@ for (const t of live) {
   costs.push({ symbol: t.symbol, oneWay: (1 - Number(back.outAmount) / lamports) / 2 });
 }
 costs.sort((a, b) => a.oneWay - b.oneWay);
+if (costs.length === 0) throw new Error("No Jupiter swap quotes succeeded");
 const q = (f: number) => costs[Math.min(costs.length - 1, Math.floor(f * costs.length))].oneWay;
 // Charge the 75th percentile: worse than a typical token today, since liquidity
 // was thinner in the past and the backtest cannot quote the past.
