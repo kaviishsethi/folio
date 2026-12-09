@@ -17,7 +17,7 @@ if (live.months.some((m) => m.date === date)) {
   const baskets: LiveFile["months"][number]["baskets"] = {};
   for (const b of bf.baskets) {
     const m = b.months.find((x) => x.date === date);
-    if (m) baskets[b.id] = { holdings: m.holdings, sol: m.sol };
+    if (m) baskets[b.id] = { holdings: m.holdings, sol: m.sol, out: m.out };
   }
   live.months.push({ date, frozenAt: now, baskets, equalWeight: bf.equalWeight.ids });
   writeFileSync(path, JSON.stringify(live, null, 1) + "\n");

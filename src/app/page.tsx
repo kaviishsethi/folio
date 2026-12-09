@@ -1,69 +1,55 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+import Link from "next/link";
+import { Glyph } from "@/components/Glyph";
+import { YourBaskets } from "@/components/YourBaskets";
+import { getLive, allTokens } from "@/server/live";
+import { pct } from "@/lib/format";
 
-export default function Home() {
+
+export default async function Home() {
+  const live = await getLive();
+  const ret30 = (s: { t: number; v: number }[]) => {
+    const end = s[s.length - 1];
+    const start = s.find((p) => p.t >= end.t - 30 * 86_400_000) ?? s[0];
+    return end.v / start.v - 1;
+  };
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div className="screen">
+      <div className="wm">receipts<i>.</i></div>
+      <p className="lead">Crypto baskets built on fundamentals. Each one is tested in public.</p>
+      <YourBaskets baskets={live.baskets.map((b) => ({ id: b.id, name: b.name, month: b.month }))} meta={allTokens()} />
+      <div className="p list-h">
+        <span className="lbl">Baskets</span>
+        <span className="lbl">30d</span>
+      </div>
+      <div className="p">
+        {live.baskets.map((b) => {
+          const r = ret30(b.series);
+          return (
+            <Link key={b.id} href={`/b/${b.id}`} className="row">
+              <Glyph id={b.id} tint={b.tint} ink={b.ink} />
+              <div>
+                <b>{b.name}</b>
+                <small>{b.subtitle}</small>
+              </div>
+              <span className={`r ${r >= 0 ? "up" : "dn"}`}>{pct(r)}</span>
+            </Link>
+          );
+        })}
+        <Link href="/proof" className="row proof-row">
+          <span className="gl ink-gl" aria-hidden>✓</span>
+          <div>
+            <b>Proof</b>
+            <small>Every basket against SOL, wins and losses</small>
+          </div>
+          <span className="r">→</span>
+        </Link>
+      </div>
+      <div className="foot home-foot">
+        <span>
+          Data: <a href="https://www.coingecko.com" target="_blank" rel="noreferrer">CoinGecko</a>, <a href="https://defillama.com" target="_blank" rel="noreferrer">DefiLlama</a>
+        </span>
+        <Link href="/proof">How it works ↗</Link>
+      </div>
     </div>
   );
 }

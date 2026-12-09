@@ -8,6 +8,7 @@ export type Month = {
   date: string; // rebalance date (ISO), first of the month
   holdings: MonthHolding[];
   sol: number; // weight the cap could not place, held in SOL
+  out?: { id: string; receipt: string }[]; // held last month, dropped now, and why
   eligible?: number;
   turnover?: number;
 };
@@ -37,7 +38,7 @@ export type LiveFile = {
   months: {
     date: string;
     frozenAt: string;
-    baskets: Record<string, { holdings: MonthHolding[]; sol: number }>;
+    baskets: Record<string, { holdings: MonthHolding[]; sol: number; out?: { id: string; receipt: string }[] }>;
     equalWeight: string[];
   }[];
 };

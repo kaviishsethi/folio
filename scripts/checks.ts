@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CACHE, ROOT, rpcCached } from "./lib/net.ts";
-import { at, circulating, firstDay, mean, sum } from "../src/engine/series.ts";
+import { circulating, firstDay, mean } from "../src/engine/series.ts";
 import type { Dataset, TokenData } from "../src/engine/types.ts";
 import { RULES } from "../src/engine/rules.ts";
 

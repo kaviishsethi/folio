@@ -3,7 +3,7 @@
  "months": [
   {
    "date": "2026-12-01",
-   "frozenAt": "2026-12-09T00:11:16.008Z",
+   "frozenAt": "2026-12-09T00:14:04.685Z",
    "baskets": {
     "money-makers": {
      "holdings": [
@@ -38,7 +38,13 @@
        "receipt": "earns $10.0 a year per $100 · $624k in 30d"
       }
      ],
-     "sol": 0
+     "sol": 0,
+     "out": [
+      {
+       "id": "jupiter-exchange-solana",
+       "receipt": "earns $9.1 a year per $100 · $6.2M in 30d · out of the top 6"
+      }
+     ]
     },
     "rising-fast": {
      "holdings": [
@@ -73,7 +79,8 @@
        "receipt": "revenue up 59% in 90d · $12.6M"
       }
      ],
-     "sol": 0
+     "sol": 0,
+     "out": []
     },
     "most-used": {
      "holdings": [
@@ -108,7 +115,13 @@
        "receipt": "holders up 14% in 90d · 28k wallets"
       }
      ],
-     "sol": 0
+     "sol": 0,
+     "out": [
+      {
+       "id": "ben-pasternak",
+       "receipt": "below the liquidity floor"
+      }
+     ]
     }
    },
    "equalWeight": [

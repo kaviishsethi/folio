@@ -10,6 +10,7 @@ import {
 } from "../src/engine/backtest.ts";
 import type { BasketsFile } from "../src/data/schema.ts";
 import { targetWeights } from "../src/engine/weights.ts";
+import { RULES } from "../src/engine/rules.ts";
 
 // Null control: the same rules with random scores. Seeded, so runs repeat exactly.
 const RANDOM_RUNS = 500;
@@ -52,7 +53,7 @@ for (const b of BASKETS) {
   const pick = basketPicker(ds, b);
   const from = firstFullMonth(ds, pick, months);
   if (from == null) {
-    console.log(`${b.id}: never fills ${6} slots — skipped`);
+    console.log(`${b.id}: never fills ${RULES.topN} slots — skipped`);
     continue;
   }
   const run = simulate(ds, pick, months, from, COST);
@@ -74,8 +75,16 @@ for (const b of BASKETS) {
   baskets.push({
     id: b.id,
     from: iso(from),
-    months: run.rebalances.map((r) => ({
+    months: run.rebalances.map((r, i) => ({
       date: iso(r.day),
+      out: (i === 0 ? [] : run.rebalances[i - 1].target.holdings)
+        .filter((h) => !r.target.holdings.some((x) => x.id === h.id))
+        .map((h) => {
+          const t = ds.tokens.find((x) => x.id === h.id)!;
+          if (!eligible(t, r.day)) return { id: h.id, receipt: "below the liquidity floor" };
+          const s = b.metric(t, r.day);
+          return { id: h.id, receipt: s ? `${s.receipt} · out of the top ${RULES.topN}` : "no recent data" };
+        }),
       holdings: r.target.holdings.map((h) => ({ id: h.id, weight: Math.round(h.weight * 1e4) / 1e4, receipt: h.receipt })),
       sol: Math.round(r.target.sol * 1e4) / 1e4,
       eligible: r.eligible,
