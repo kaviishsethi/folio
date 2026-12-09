@@ -1,0 +1,109 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#F3EFE6;--card:#fff;--ink:#17150F;--ink2:#5F5A4E;--line:#17150F1a;--cobalt:#2D4BFF;--up:#0E6F3C;--down:#B52D1B;
+--mu:#FF6A3D;--rf:#B8E62E;--cf:#FF9BD2;--upbg:#DDF1E4;--dnbg:#F9E0DA;
+--fd:"Bricolage Grotesque",system-ui,sans-serif;--fs:Geist,system-ui,sans-serif;--fm:"Geist Mono",ui-monospace,monospace}
+*{box-sizing:border-box;margin:0}
+body{font-family:var(--fs)}
+.note{font:500 12px/1.4 var(--fm);color:var(--muted-foreground,#888);margin:0 2px 10px}
+.grid{display:grid;align-items:start;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+.cap{font:500 12px/1.35 var(--fm);color:var(--muted-foreground,#888);margin:8px 4px 0}
+.ph{background:var(--paper);color:var(--ink);border-radius:30px;height:704px;overflow:hidden;position:relative;border:6px solid #17150F;display:flex;flex-direction:column}
+.sb{display:flex;justify-content:space-between;padding:10px 20px 0;font:600 12px var(--fs)}
+.p{padding:0 18px}
+.m{font-family:var(--fm)}
+.wm{font:800 24px/1 var(--fd);letter-spacing:-.04em;padding:14px 18px 0}.wm i{font-style:normal;color:var(--cobalt)}
+.lead{font:500 15px/1.3 var(--fs);color:var(--ink2);padding:6px 18px 0}
+.lbl{font:500 10.5px var(--fm);letter-spacing:.07em;color:var(--ink2);text-transform:uppercase}
+.row{display:flex;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.gl{width:34px;height:34px;border-radius:10px;flex:none;display:flex;align-items:center;justify-content:center}
+.row b{display:block;font:600 15px/1.2 var(--fs)}.row small{display:block;font-size:12.5px;color:var(--ink2);margin-top:2px}
+.row .r{margin-left:auto;font:600 14px var(--fm)}
+.own{display:flex;align-items:center;gap:12px;margin:16px 18px 6px;padding:12px 14px;border-radius:14px;background:var(--ink);color:var(--paper);min-height:60px}
+.own .r{margin-left:auto;text-align:right;font:600 15px var(--fm)}.own .r small{display:block;font:500 11px var(--fm);color:#8FD9AE}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--cobalt);display:inline-block;margin-left:6px;vertical-align:2px}
+.up{color:var(--up)}.dn{color:var(--down)}
+.back{width:44px;height:44px;display:flex;align-items:center;font-size:18px;margin:0 0 0 6px;padding-left:12px}
+.hd{display:flex;align-items:center;gap:10px}
+h1{font:700 24px/1.05 var(--fd);letter-spacing:-.02em}
+.big{font:600 30px/1 var(--fm);letter-spacing:-.03em}
+.seg{display:flex;margin-top:2px}.seg span{flex:1;min-height:36px;display:flex;align-items:center;justify-content:center;font:500 11.5px var(--fm);border-radius:999px;color:var(--ink2)}
+.seg .on{background:var(--ink);color:var(--paper)}
+.rc{background:var(--card);margin:8px 12px 0;padding:6px 14px 18px;border-radius:12px 12px 0 0;
+ -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/12px 100%;
+ mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/12px 100%}
+.ln{display:flex;align-items:baseline;gap:6px;padding:6px 0 0;font-size:13px}
+.ln b{font-weight:600}.ln .d{flex:1;border-bottom:1.5px dotted #17150F4d;transform:translateY(-4px)}
+.ln .w{font:600 13px var(--fm);min-width:30px;text-align:right}
+.ln .st{width:16px;height:16px;border-radius:50%;flex:none;font:700 10px/16px var(--fs);text-align:center;align-self:center}
+.ok{background:var(--upbg);color:var(--up)}.bad{background:var(--dnbg);color:var(--down)}.wait{border:2px solid #17150F33;border-top-color:var(--cobalt)}
+.why{font:400 11px var(--fm);color:var(--ink2)}
+.foot{display:flex;justify-content:space-between;font:400 10.5px var(--fm);color:var(--ink2);padding:6px 18px 0}
+.foot a{color:var(--cobalt);text-decoration:none}
+.buy{margin-top:auto;padding:10px 12px 14px;border-top:1px solid var(--line);background:var(--paper)}
+.chips{display:flex;gap:6px}
+.chips span{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;font:500 13px var(--fm);border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.chips .on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.cta{min-height:52px;display:flex;align-items:center;justify-content:center;border-radius:14px;background:var(--ink);color:var(--paper);font:600 15px var(--fs);margin-top:8px;gap:10px}
+.cta .bar{width:90px;height:6px;border-radius:6px;background:#F3EFE633;overflow:hidden}.cta .bar i{display:block;height:100%;width:67%;background:var(--paper)}
+.fine{font:400 10.5px var(--fm);color:var(--ink2);text-align:center;margin-top:7px}
+.pay{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font:500 11px var(--fm);color:var(--ink2)}
+.tg{display:flex;background:#17150F12;border-radius:999px;padding:2px}
+.tg span{min-height:32px;padding:0 12px;display:flex;align-items:center;border-radius:999px;font:600 11.5px var(--fs);color:var(--ink2)}
+.tg .on{background:var(--card);color:var(--ink)}
+.retry{margin-left:auto;font:600 11.5px var(--fs);color:var(--down);min-height:28px;display:flex;align-items:center}
+.upd{background:var(--card);border-radius:14px;margin:12px 12px 0;padding:10px 14px 12px;border:1.5px solid var(--cobalt)}
+.upd .l{display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px dashed #17150F26}
+.upd .l:last-of-type{border:0}
+.upd .l span:last-child{font:400 11px var(--fm);color:var(--ink2);text-align:right}
+.upd .act{display:flex;gap:6px;margin-top:6px}
+.btn{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:12px;font:600 13.5px var(--fs);border:1px solid var(--line);background:var(--card)}
+.btn.pri{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
+.btn.ink{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.scrim{position:absolute;inset:0;background:#17150F8c}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--paper);border-radius:22px 22px 0 0;padding:10px 16px 14px}
+.grab{width:38px;height:4px;border-radius:4px;background:#17150F33;margin:0 auto 14px}
+.kv{display:flex;justify-content:space-between;align-items:baseline;padding:14px 2px 4px}
+.taps{background:var(--card);color:var(--ink);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font:500 11.5px var(--fm)}
+.flow span{padding:6px 9px;border-radius:8px;background:#17150F0f}
+.flow .w{background:var(--cobalt);color:#fff}
+.flow i{font-style:normal;color:var(--ink2)}
+.taps h3{font:700 15px var(--fd);display:flex;justify-content:space-between}.taps h3 span{font:600 12px var(--fm);color:var(--ink2)}
+</style></head><body>
+
+<div class="grid">
+<!-- 5 SELL -->
+<div><div class="ph">
+  <div class="sb"><span>9:41</span><span>●●●</span></div>
+  <div class="p" style="opacity:.5;padding-top:52px"><h1>Money Makers</h1><span class="big">$53.40</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="pay"><b style="font:700 18px var(--fd);color:var(--ink)">Sell</b><div class="tg"><span class="on">to SOL</span><span>to USDC</span></div></div>
+    <div class="chips"><span>25%</span><span>50%</span><span class="on">All</span></div>
+    <div class="kv"><span style="font-size:13px;color:var(--ink2)">You get</span><span class="m" style="font-size:22px;font-weight:600">0.89 SOL</span></div>
+    <div class="cta">Sell all</div>
+    <div class="fine">~$0.12 fees · 1 wallet popup</div>
+  </div>
+</div><div class="cap">5 · Sell. Defaults to All, to SOL</div></div>
+
+<!-- TAP COUNT -->
+<div><div class="taps">
+  <div class="lbl">Taps to finish</div>
+  <h3>Buy <span>2 taps</span></h3>
+  <div class="flow"><span>Basket</span><i>→</i><span>Buy $50</span><i>→</i><span class="w">Wallet</span></div>
+  <h3>Apply update <span>2 taps</span></h3>
+  <div class="flow"><span>Your basket</span><i>→</i><span>Apply</span><i>→</i><span class="w">Wallet</span></div>
+  <h3>Sell <span>3 taps</span></h3>
+  <div class="flow"><span>Your basket</span><i>→</i><span>Sell</span><i>→</i><span>Sell all</span><i>→</i><span class="w">Wallet</span></div>
+  <div style="margin-top:4px;font:400 11.5px/1.5 var(--fm);color:var(--ink2)">Blue = wallet confirmation, not ours. $50 is preselected. Wallet connects on the first Buy.</div>
+</div><div class="cap">Flow budget</div></div>
+
+
+</div>
+</body></html>

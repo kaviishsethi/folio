@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local npm cache override
 .npmrc
+
+# raw API snapshots (reproducible from scripts/fetch.ts + data/manifest.json)
+/data/cache/

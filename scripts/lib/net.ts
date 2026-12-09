@@ -1,0 +1,117 @@
+// Disk-cached HTTP for the data pipeline. One immutable snapshot per date:
+// a response is fetched once, written to data/cache/<snapshot>/, and reused.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export const ROOT = new URL("../../", import.meta.url).pathname;
+// Fetching starts a snapshot for today (UTC); every other script reads the newest one.
+const today = new Date().toISOString().slice(0, 10);
+const newest = () => {
+  const dir = join(ROOT, "data/cache");
+  return existsSync(dir) ? readdirSync(dir).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() : undefined;
+};
+export const SNAPSHOT = process.env.SNAPSHOT ?? (process.env.FETCH ? today : (newest() ?? today));
+export const CACHE = join(ROOT, "data/cache", SNAPSHOT);
+
+const CG_BASE = "https://pro-api.coingecko.com/api/v3";
+
+function loadEnv() {
+  const p = join(ROOT, ".env.local");
+  if (!process.env.COINGECKO_API_KEY && existsSync(p)) {
+    for (const line of readFileSync(p, "utf8").split("\n")) {
+      const m = line.match(/^([A-Z_]+)=(.*)$/);
+      if (m) process.env[m[1]] ??= m[2];
+    }
+  }
+}
+loadEnv();
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// CoinGecko Analyst allows 500 calls/min; stay under it with a simple spacer.
+let lastCg = 0;
+async function spaceCg() {
+  const wait = lastCg + 150 - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastCg = Date.now();
+}
+
+async function getJson(url: string, headers: Record<string, string>, cg: boolean): Promise<unknown> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (cg) await spaceCg();
+    const res = await fetch(url, { headers });
+    if (res.ok) return res.json();
+    if (res.status === 404) return null;
+    if (res.status === 429 || res.status >= 500) {
+      await sleep(2000 * (attempt + 1));
+      continue;
+    }
+    const body = await res.text();
+    // CoinGecko answers some unknown ids with 4xx + error body; treat as missing.
+    if (res.status === 400 || res.status === 401 || res.status === 422) return { __error: res.status, body };
+    throw new Error(`${res.status} ${url}: ${body.slice(0, 200)}`);
+  }
+  throw new Error(`gave up: ${url}`);
+}
+
+function cachePath(key: string) {
+  return join(CACHE, key.replace(/[^a-zA-Z0-9._/-]/g, "_") + ".json");
+}
+
+export async function cached<T>(key: string, url: string, cg = false): Promise<T> {
+  const p = cachePath(key);
+  if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as T;
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (cg) {
+    const key = process.env.COINGECKO_API_KEY;
+    if (!key) throw new Error("COINGECKO_API_KEY missing (put it in .env.local)");
+    headers["x-cg-pro-api-key"] = key;
+  }
+  const data = await getJson(cg ? CG_BASE + url : url, headers, cg);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(data));
+  return data as T;
+}
+
+/** Cached Solana JSON-RPC call. */
+export async function rpcCached<T>(key: string, method: string, params: unknown[]): Promise<T | null> {
+  const p = cachePath(key);
+  if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as T;
+  const url = process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, JSON.stringify(data));
+      return data as T;
+    }
+    await sleep(1500 * (attempt + 1));
+  }
+  return null;
+}
+
+export const cg = <T>(key: string, path: string) => cached<T>(key, path, true);
+
+export function sha256(s: string) {
+  return createHash("sha256").update(s).digest("hex");
+}
+
+export async function pool<T, R>(items: T[], n: number, fn: (t: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    }),
+  );
+  return out;
+}

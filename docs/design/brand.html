@@ -1,0 +1,100 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#F3EFE6;--paper2:#EAE4D7;--ink:#17150F;--ink2:#5F5A4E;--cobalt:#2D4BFF;--up:#0E6F3C;--down:#B52D1B;
+--mm:#2D4BFF;--mu:#FF6A3D;--rf:#B8E62E;--cf:#FF9BD2;}
+*{box-sizing:border-box;margin:0}
+body{font-family:Geist,system-ui,sans-serif}
+.mono{font-family:"Geist Mono",ui-monospace,monospace}
+.disp{font-family:"Bricolage Grotesque",Geist,sans-serif}
+.wrap{display:grid;gap:12px}
+.board{background:var(--paper);color:var(--ink);border-radius:14px;padding:28px}
+.lbl{font:500 11px/1 "Geist Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);margin-bottom:12px}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.word{font:800 64px/0.9 "Bricolage Grotesque";letter-spacing:-.04em}
+.word i{font-style:normal;color:var(--cobalt)}
+.tag{font:500 17px/1.35 Geist;max-width:260px;color:var(--ink)}
+.tear{height:14px;background:var(--paper);margin:0 -28px;
+ -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/14px 100%;
+ mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/14px 100%}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-top:26px}
+.sw{display:flex;gap:6px;flex-wrap:wrap}
+.chip{width:56px}
+.chip b{display:block;height:44px;border-radius:10px;border:1px solid #17150F1a}
+.chip span{display:block;font:400 10px/1.3 "Geist Mono";margin-top:5px;color:var(--ink2)}
+.type div{margin-bottom:8px}
+.glyphs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.g{border-radius:12px;padding:12px 10px;display:flex;flex-direction:column;gap:10px;min-height:96px}
+.g p{font:700 13px/1.1 "Bricolage Grotesque"}
+.receipt{background:#fff;border-radius:10px;padding:14px 14px 18px;font:400 12px/1.9 "Geist Mono";position:relative}
+.ln{display:flex;gap:6px;align-items:baseline}
+.ln .dots{flex:1;border-bottom:1.5px dotted #17150F55;transform:translateY(-4px)}
+.dim{color:var(--ink2)}
+.vs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:26px}
+.vs div{border-radius:12px;padding:14px;font-size:12.5px;line-height:1.45}
+.vs h4{font:700 15px/1.1 "Bricolage Grotesque";margin-bottom:6px}
+@media (max-width:560px){.vs{grid-template-columns:1fr}.glyphs{grid-template-columns:repeat(2,1fr)}.word{font-size:52px}}
+</style></head><body>
+<div class="wrap">
+<div class="board">
+  <div class="lbl">Name &amp; promise</div>
+  <div class="hero">
+    <div class="word">receipts<i>.</i></div>
+    <div class="tag">Crypto baskets picked by real usage. Every token shows why it's in.</div>
+  </div>
+  <div class="row">
+    <div>
+      <div class="lbl">Palette</div>
+      <div class="sw">
+        <div class="chip"><b style="background:var(--paper)"></b><span>Paper</span></div>
+        <div class="chip"><b style="background:var(--ink)"></b><span>Ink</span></div>
+        <div class="chip"><b style="background:var(--cobalt)"></b><span>Cobalt</span></div>
+        <div class="chip"><b style="background:var(--up)"></b><span>Up</span></div>
+        <div class="chip"><b style="background:var(--down)"></b><span>Down</span></div>
+      </div>
+    </div>
+    <div class="type">
+      <div class="lbl">Type</div>
+      <div class="disp" style="font-weight:700;font-size:26px;letter-spacing:-.02em">Bricolage Grotesque</div>
+      <div style="font-size:15px">Geist for interface copy</div>
+      <div class="mono" style="font-size:14px">Geist Mono · $41.2M · +31%</div>
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <div class="lbl">Four starter baskets</div>
+      <div class="glyphs">
+        <div class="g" style="background:var(--mm);color:#fff">
+          <svg width="26" height="26" viewBox="0 0 26 26"><ellipse cx="13" cy="7" rx="10" ry="4" fill="none" stroke="#fff" stroke-width="2"/><path d="M3 7v6c0 2.2 4.5 4 10 4s10-1.8 10-4V7M3 13v6c0 2.2 4.5 4 10 4s10-1.8 10-4v-6" fill="none" stroke="#fff" stroke-width="2"/></svg>
+          <p>Money Makers</p></div>
+        <div class="g" style="background:var(--mu)">
+          <svg width="26" height="26" viewBox="0 0 26 26" fill="#17150F"><circle cx="5" cy="5" r="3"/><circle cx="13" cy="5" r="3"/><circle cx="21" cy="5" r="3"/><circle cx="5" cy="13" r="3"/><circle cx="13" cy="13" r="3"/><circle cx="21" cy="13" r="3"/><circle cx="5" cy="21" r="3"/><circle cx="13" cy="21" r="3"/><circle cx="21" cy="21" r="3"/></svg>
+          <p>Most Used</p></div>
+        <div class="g" style="background:var(--rf)">
+          <svg width="26" height="26" viewBox="0 0 26 26"><path d="M3 21 11 13l4 4 8-11M16 6h7v7" fill="none" stroke="#17150F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <p>Rising Fast</p></div>
+        <div class="g" style="background:var(--cf)">
+          <svg width="26" height="26" viewBox="0 0 26 26"><path d="M13 22S3 16 3 9.5A5 5 0 0 1 13 7a5 5 0 0 1 10 2.5C23 16 13 22 13 22Z" fill="#17150F"/></svg>
+          <p>Crowd Favorites</p></div>
+      </div>
+    </div>
+    <div>
+      <div class="lbl">Motif: the receipt line</div>
+      <div class="receipt">
+        <div class="ln"><b>PUMP</b><span class="dots"></span><b>28%</b></div>
+        <div class="dim" style="margin-top:-6px">$41.2M fees · 30d</div>
+        <div class="ln"><b>MET</b><span class="dots"></span><b>16%</b></div>
+        <div class="dim" style="margin-top:-6px">fees <span style="color:var(--up)">↑31%</span> this month</div>
+      </div>
+    </div>
+  </div>
+  <div class="vs">
+    <div style="background:#0B1310;color:#E9F5EE"><h4>Cesto</h4>Dark and neon, meme artwork. A named curator writes every rebalance by hand.</div>
+    <div style="background:#fff;color:#17150F;border:1px solid #17150F1a"><h4>Glider</h4>Light and monochrome, engraved art. Built around asset classes and stock tickers.</div>
+    <div style="background:var(--ink);color:var(--paper)"><h4>receipts<span style="color:var(--cobalt)">.</span></h4>Warm paper, ink and data lines. A public formula sets weights; every change cites its numbers.</div>
+  </div>
+</div>
+</div>
+</body></html>

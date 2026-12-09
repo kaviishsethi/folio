@@ -2,11 +2,17 @@
   "name": "receipts",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "data:fetch": "FETCH=1 node scripts/fetch.ts",
+    "data:checks": "node scripts/checks.ts",
+    "data:build": "node scripts/build.ts",
+    "data": "npm run data:fetch && npm run data:checks && npm run data:build && npm run data:freeze",
+    "data:freeze": "node scripts/freeze.ts"
   },
   "dependencies": {
     "next": "16.5.1",

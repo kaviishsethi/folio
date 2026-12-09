@@ -1,0 +1,190 @@
+// Step 1 of the pipeline: pull raw data into one immutable snapshot and
+// normalise it into data/cache/<snapshot>/dataset.json (engine input).
+//
+// Universe: every token whose app has Solana revenue tracked by DefiLlama,
+// that CoinGecko lists (active or delisted) with a Solana mint.
+import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { CACHE, SNAPSHOT, cached, cg, pool, sha256 } from "./lib/net.ts";
+import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
+
+type Overview = {
+  protocols: { name: string; displayName: string; parentProtocol?: string; totalAllTime?: number | null }[];
+  totalDataChartBreakdown: [number, Record<string, number>][];
+};
+type Lite = {
+  parentProtocols: { id: string; name: string; gecko_id: string | null }[];
+};
+type CoinListItem = { id: string; symbol: string; name: string; platforms: Record<string, string | null> };
+type Chart = { prices: [number, number][]; market_caps: [number, number][]; total_volumes: [number, number][] };
+type Coin = {
+  id: string; symbol: string; name: string; image?: { small?: string };
+  detail_platforms?: Record<string, { decimal_place: number | null; contract_address: string }>;
+  market_data?: { total_supply: number | null; max_supply: number | null; circulating_supply: number | null };
+};
+type Holders = { data?: { attributes?: { token_holders_list?: [string, number][] } } };
+
+const START = Date.UTC(2022, 0, 1);
+
+async function main() {
+  console.log(`snapshot ${SNAPSHOT} → ${CACHE}`);
+
+  // 1. Revenue by token (sum of every Solana sub-protocol that maps to the token).
+  const ov = await cached<Overview>(
+    "llama/revenue-solana",
+    "https://api.llama.fi/overview/fees/solana?dataType=dailyRevenue&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=false",
+  );
+  const lite = await cached<Lite>("llama/protocols2", "https://api.llama.fi/lite/protocols2");
+  const parentGecko = new Map(lite.parentProtocols.map((p) => [p.id, p.gecko_id]));
+  const all = await cached<{ name: string; gecko_id: string | null }[]>("llama/protocols", "https://api.llama.fi/protocols");
+  const ownGecko = new Map(all.map((p) => [p.name, p.gecko_id]));
+  const geckoOf = new Map<string, string>();
+  const appsOf = new Map<string, Set<string>>();
+  for (const p of ov.protocols) {
+    const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || null;
+    if (!g) continue;
+    geckoOf.set(p.displayName, g);
+    geckoOf.set(p.name, g);
+  }
+  const revenue = new Map<string, Map<number, number>>();
+  for (const [ts, row] of ov.totalDataChartBreakdown) {
+    const d = dayIndex(ts * 1000, START);
+    if (d < 0) continue;
+    for (const [name, v] of Object.entries(row)) {
+      const g = geckoOf.get(name);
+      if (!g) continue;
+      if (!revenue.has(g)) revenue.set(g, new Map());
+      const m = revenue.get(g)!;
+      m.set(d, (m.get(d) ?? 0) + v);
+      if (!appsOf.has(g)) appsOf.set(g, new Set());
+      appsOf.get(g)!.add(name);
+    }
+  }
+
+  // 2. Solana mints for active and delisted CoinGecko coins.
+  const active = await cg<CoinListItem[]>("cg/coins-list-active", "/coins/list?include_platform=true");
+  const inactive = await cg<CoinListItem[]>("cg/coins-list-inactive", "/coins/list?include_platform=true&status=inactive");
+  const listed = new Map<string, CoinListItem & { delisted: boolean }>();
+  for (const c of active) listed.set(c.id, { ...c, delisted: false });
+  for (const c of inactive) if (!listed.has(c.id)) listed.set(c.id, { ...c, delisted: true });
+
+  // A Solana app token: the token's apps earn at least half their all-time
+  // revenue on Solana (drops bridged copies of tokens from other chains).
+  const allChains = await cached<Overview>(
+    "llama/revenue-all",
+    "https://api.llama.fi/overview/fees?dataType=dailyRevenue&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true",
+  );
+  const revTotal = (o: Overview) => {
+    const m = new Map<string, number>();
+    for (const p of o.protocols) {
+      const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name);
+      if (g) m.set(g, (m.get(g) ?? 0) + (p.totalAllTime ?? 0));
+    }
+    return m;
+  };
+  const solTotal = revTotal(ov);
+  const allTotal = revTotal(allChains);
+  const solShare = (g: string) => (solTotal.get(g) ?? 0) / Math.max(1, allTotal.get(g) ?? 0);
+
+  const noMint = [...revenue.keys()].filter((g) => !listed.get(g)?.platforms?.solana);
+  const elsewhere = [...revenue.keys()].filter((g) => listed.get(g)?.platforms?.solana && solShare(g) < 0.5);
+  const ids = [...revenue.keys()].filter((g) => listed.get(g)?.platforms?.solana && solShare(g) >= 0.5);
+  console.log(`tokens with Solana revenue: ${revenue.size}; Solana app tokens: ${ids.length}`);
+  console.log(`excluded, no Solana mint: ${noMint.join(", ")}`);
+  console.log(`excluded, most revenue on other chains: ${elsewhere.map((g) => `${g} (${(solShare(g) * 100).toFixed(0)}%)`).join(", ")}`);
+
+  // 3. Per-token history.
+  const lastTs = Date.parse(SNAPSHOT + "T00:00:00Z");
+  const days = dayIndex(lastTs, START) + 1;
+  const toArr = (pts: [number, number][] | undefined, mode: "last" | "sum" = "last") => {
+    const a: (number | null)[] = new Array(days).fill(null);
+    for (const [ts, v] of pts ?? []) {
+      const d = dayIndex(ts, START);
+      if (d < 0 || d >= days || v == null || !Number.isFinite(v)) continue;
+      a[d] = mode === "sum" ? (a[d] ?? 0) + v : v;
+    }
+    return a;
+  };
+
+  // One-day glitches: a point at least 1.8x away from both neighbours, whose
+  // neighbours agree within 30%, is dropped (the day before is used instead).
+  const despike = (a: (number | null)[]) => {
+    const out = a.slice();
+    for (let d = 1; d < a.length - 1; d++) {
+      const [p, v, n] = [a[d - 1], a[d], a[d + 1]];
+      if (!p || !v || !n) continue;
+      const far = (x: number) => x > 1.8 || x < 1 / 1.8;
+      if (far(v / p) && far(v / n) && v / p > 1 === v / n > 1 && Math.abs(Math.log(p / n)) < Math.log(1.3)) out[d] = null;
+    }
+    return out;
+  };
+
+  const tokens = (await pool(ids, 8, async (id): Promise<TokenData | null> => {
+    const li = listed.get(id)!;
+    const mint = li.platforms.solana!;
+    const chart = await cg<Chart | null>(`cg/chart/${id}`, `/coins/${id}/market_chart?vs_currency=usd&days=max&interval=daily`);
+    const coin = await cg<Coin | null>(
+      `cg/coin/${id}`,
+      `/coins/${id}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false`,
+    );
+    const holders = await cg<Holders | null>(`cg/holders/${id}`, `/onchain/networks/solana/tokens/${mint}/holders_chart?days=max`);
+    if (!chart || !("prices" in chart) || chart.prices.length === 0) return null;
+    const hl = holders?.data?.attributes?.token_holders_list ?? [];
+    const rev = revenue.get(id)!;
+    // DefiLlama omits a protocol on days it has no revenue row: after the first
+    // row, a missing day counts as zero revenue.
+    const revArr: (number | null)[] = new Array(days).fill(null);
+    const firstRev = Math.min(...rev.keys());
+    for (let d = firstRev; d < days; d++) revArr[d] = rev.get(d) ?? 0;
+    return {
+      id,
+      symbol: (coin?.symbol ?? li.symbol).toUpperCase(),
+      name: coin?.name ?? li.name,
+      mint,
+      decimals: coin?.detail_platforms?.solana?.decimal_place ?? null,
+      image: coin?.image?.small ?? null,
+      delisted: li.delisted,
+      apps: [...(appsOf.get(id) ?? [])].sort(),
+      totalSupply: coin?.market_data?.total_supply ?? null,
+      maxSupply: coin?.market_data?.max_supply ?? null,
+      price: despike(toArr(chart.prices)),
+      mcap: despike(toArr(chart.market_caps)),
+      volume: toArr(chart.total_volumes),
+      revenue: revArr,
+      holders: toArr(hl.map(([t, v]) => [Date.parse(t), v] as [number, number])),
+    };
+  })).filter((t): t is TokenData => t !== null);
+
+  const solChart = await cg<Chart>("cg/chart/solana", "/coins/solana/market_chart?vs_currency=usd&days=max&interval=daily");
+
+  const dataset: Dataset = {
+    snapshot: SNAPSHOT,
+    start: new Date(START).toISOString().slice(0, 10),
+    days,
+    sol: toArr(solChart.prices),
+    tokens: tokens.sort((a, b) => a.id.localeCompare(b.id)),
+  };
+  const json = JSON.stringify(dataset);
+  writeFileSync(join(CACHE, "dataset.json"), json);
+
+  // 4. Manifest: hash of every raw response, so a run can be reproduced exactly.
+  const files: Record<string, string> = {};
+  const walk = (dir: string) => {
+    for (const f of readdirSync(dir)) {
+      const p = join(dir, f);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (f !== "dataset.json") files[relative(CACHE, p)] = sha256(readFileSync(p, "utf8"));
+    }
+  };
+  walk(CACHE);
+  writeFileSync(
+    join(CACHE, "manifest.json"),
+    JSON.stringify({ snapshot: SNAPSHOT, dataset: sha256(json), files }, null, 1),
+  );
+  console.log(`tokens: ${tokens.length}, days: ${days}, dataset ${(json.length / 1e6).toFixed(1)} MB`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

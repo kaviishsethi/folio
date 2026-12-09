@@ -1,0 +1,32 @@
+export const DAY = 86_400_000;
+
+export const dayIndex = (ts: number, start: number) => Math.floor((ts - start) / DAY);
+
+/** Daily series on the dataset's day axis; null = no data that day. */
+export type Series = (number | null)[];
+
+export type TokenData = {
+  id: string; // CoinGecko id
+  symbol: string;
+  name: string;
+  mint: string;
+  decimals: number | null;
+  image: string | null;
+  delisted: boolean;
+  apps: string[]; // DefiLlama apps whose Solana revenue counts for this token
+  totalSupply: number | null; // today only (CoinGecko has no history on Analyst)
+  maxSupply: number | null;
+  price: Series;
+  mcap: Series;
+  volume: Series;
+  revenue: Series; // USD revenue earned that day (DefiLlama)
+  holders: Series; // weekly points (CoinGecko onchain holders_chart)
+};
+
+export type Dataset = {
+  snapshot: string;
+  start: string; // ISO date of day 0
+  days: number;
+  sol: Series;
+  tokens: TokenData[];
+};

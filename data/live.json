@@ -1,0 +1,138 @@
+{
+ "since": "2026-12-09",
+ "months": [
+  {
+   "date": "2026-12-01",
+   "frozenAt": "2026-12-09T00:11:16.008Z",
+   "baskets": {
+    "money-makers": {
+     "holdings": [
+      {
+       "id": "ore",
+       "weight": 0.25,
+       "receipt": "earns $101 a year per $100 · $3.3M in 30d"
+      },
+      {
+       "id": "collector-crypt",
+       "weight": 0.2491,
+       "receipt": "earns $51 a year per $100 · $6.2M in 30d"
+      },
+      {
+       "id": "pump-fun",
+       "weight": 0.2305,
+       "receipt": "earns $47 a year per $100 · $38.2M in 30d"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.1297,
+       "receipt": "earns $27 a year per $100 · $2.2M in 30d"
+      },
+      {
+       "id": "sanctum-2",
+       "weight": 0.0918,
+       "receipt": "earns $19 a year per $100 · $340k in 30d"
+      },
+      {
+       "id": "orca",
+       "weight": 0.0488,
+       "receipt": "earns $10.0 a year per $100 · $624k in 30d"
+      }
+     ],
+     "sol": 0
+    },
+    "rising-fast": {
+     "holdings": [
+      {
+       "id": "bonk",
+       "weight": 0.25,
+       "receipt": "revenue up 1348% in 90d · $8.2M"
+      },
+      {
+       "id": "render-token",
+       "weight": 0.25,
+       "receipt": "revenue up 242% in 90d · $1.3M"
+      },
+      {
+       "id": "pyth-network",
+       "weight": 0.176,
+       "receipt": "revenue up 164% in 90d · $1.6M"
+      },
+      {
+       "id": "raydium",
+       "weight": 0.1321,
+       "receipt": "revenue up 123% in 90d · $11.6M"
+      },
+      {
+       "id": "orca",
+       "weight": 0.1292,
+       "receipt": "revenue up 121% in 90d · $2.9M"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.0628,
+       "receipt": "revenue up 59% in 90d · $12.6M"
+      }
+     ],
+     "sol": 0
+    },
+    "most-used": {
+     "holdings": [
+      {
+       "id": "pump-fun",
+       "weight": 0.25,
+       "receipt": "holders up 237% in 90d · 459k wallets"
+      },
+      {
+       "id": "collector-crypt",
+       "weight": 0.25,
+       "receipt": "holders up 222% in 90d · 66k wallets"
+      },
+      {
+       "id": "doublezero",
+       "weight": 0.1743,
+       "receipt": "holders up 36% in 90d · 10k wallets"
+      },
+      {
+       "id": "ore",
+       "weight": 0.1421,
+       "receipt": "holders up 30% in 90d · 35k wallets"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.1184,
+       "receipt": "holders up 25% in 90d · 46k wallets"
+      },
+      {
+       "id": "metaplex",
+       "weight": 0.0652,
+       "receipt": "holders up 14% in 90d · 28k wallets"
+      }
+     ],
+     "sol": 0
+    }
+   },
+   "equalWeight": [
+    "bonk",
+    "collector-crypt",
+    "doublezero",
+    "drift-protocol",
+    "helium",
+    "humidifi",
+    "jito-governance-token",
+    "jupiter-exchange-solana",
+    "kamino",
+    "meta-2-2",
+    "metaplex",
+    "meteora",
+    "orca",
+    "ore",
+    "pump-fun",
+    "pyth-network",
+    "raydium",
+    "render-token",
+    "sanctum-2",
+    "solayer"
+   ]
+  }
+ ]
+}
