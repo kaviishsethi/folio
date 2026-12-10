@@ -4,9 +4,10 @@ import { targetWeights, type Scored } from "@/engine/weights";
 import { DAY } from "@/engine/types";
 import type { TokenMeta } from "@/data/schema";
 import {
+  cachedExcludedIds,
   cachedMemeIds,
-  cachedSolanaMints,
-  cachedStablecoinIds,
+  cachedPumpFunIds,
+  cachedSolanaCatalog,
   cgPool,
   coinSentiment,
   dailyPrices,
@@ -44,30 +45,43 @@ const EXPLICIT_EXCLUDED_IDS = new Set([
   "bybit-staked-sol",
   "marinade-staked-sol",
   "blazestake-staked-sol",
+  "socean-staked-sol",
   "sanctum-infinity",
   "drift-staked-sol",
   "helius-staked-sol",
   "bonk-staked-sol",
-  "solblaze",
+  "dfdv-staked-sol",
+  "phantom-staked-sol",
+  "the-vault-staked-sol",
+  "jpool",
+  "gate-staked-sol",
+  "mexc-staked-sol",
   "lido-staked-sol",
   "jupiter-perpetuals-liquidity-provider-token",
   "hastra-prime",
+  "hastra-auto",
+  "hastra-wrapped-ylds",
+  "payfi-strategy-token-usdc",
   "starknet",
 ]);
 
-function isExcludedAsset(c: { id: string; symbol: string; name: string }, stableIds: Set<string>): boolean {
+function isExcludedAsset(c: { id: string; symbol: string; name: string }, excludedIds: Set<string>): boolean {
   const id = (c.id || "").toLowerCase();
-  const sym = (c.symbol || "").toLowerCase();
+  const sym = (c.symbol || "").replace(/^\$+/, "").toLowerCase();
   const name = (c.name || "").toLowerCase();
-  if (stableIds.has(id) || EXPLICIT_EXCLUDED_IDS.has(id)) return true;
+  if (excludedIds.has(id) || EXPLICIT_EXCLUDED_IDS.has(id)) return true;
   if (
-    /^(sol|wsol|btc|wbtc|cbbtc|fbtc|tbtc|zbtc|eth|weth|usdc|usdt|usds|usd1|usdg|usde|usdy|pyusd|fdusd|dai|eurc|jlp|msol|jitosol|jupsol|bnsol|bbsol|inf|bsol|dsol|hsol)$/i.test(
+    /^(sol|wsol|btc|wbtc|cbbtc|fbtc|tbtc|zbtc|eth|weth|usdc|usdt|usds|usd1|usdg|usde|usdy|pyusd|fdusd|dai|eurc|jlp|msol|jitosol|jupsol|bnsol|bbsol|inf|bsol|dsol|hsol|vsol|jsol|psol|ssol|gtsol|mxsol|dfdvsol|bonksol|hylosol|bgsol)$/i.test(
       sym,
     )
   ) {
     return true;
   }
-  if (/(usd|eurc|wrapped|staked|bridged|securities|tokenized|xstock|gold|silver|treasury|yield|perp.*lp|\bjlp\b)/i.test(`${id} ${name}`)) {
+  if (
+    /(usd|eurc|wrapped|staked|bridged|securities|tokenized|xstock|pre-ipo|preipo|gold|silver|treasury|yield|perp.*lp|\bjlp\b)/i.test(
+      `${id} ${name}`,
+    )
+  ) {
     return true;
   }
   return false;
@@ -142,9 +156,21 @@ function buildMixSeries(
   return out;
 }
 
-type LlamaProto = { name: string; gecko_id?: string | null; parentProtocol?: string | null; chainTvls?: Record<string, number> };
+type LlamaProto = {
+  name: string;
+  category?: string | null;
+  gecko_id?: string | null;
+  parentProtocol?: string | null;
+  tvl?: number | null;
+  chainTvls?: Record<string, number>;
+};
 type LlamaLite = { parentProtocols?: { id: string; gecko_id?: string | null }[] };
-type LlamaFeeOverview = { protocols?: { name: string; parentProtocol?: string | null; total30d?: number | null }[] };
+type LlamaFeeOverview = {
+  protocols?: { name: string; category?: string | null; gecko_id?: string | null; parentProtocol?: string | null; total30d?: number | null }[];
+};
+
+const isNonDefiLlamaCategory = (cat?: string | null) =>
+  Boolean(cat && (/^(cex|chain)$/i.test(cat.trim()) || /bridge/i.test(cat)));
 
 async function fetchLlamaSolanaMetrics(): Promise<{ tvl: Map<string, number>; fees30d: Map<string, number> }> {
   const [protosRes, liteRes, feesRes] = await Promise.all([
@@ -160,17 +186,30 @@ async function fetchLlamaSolanaMetrics(): Promise<{ tvl: Map<string, number>; fe
   ]);
   const parentGecko = new Map((liteRes.parentProtocols ?? []).map((p) => [p.id, p.gecko_id ?? null]));
   const ownGecko = new Map(protosRes.map((p) => [p.name, p.gecko_id ?? null]));
+  const ownCategory = new Map(protosRes.map((p) => [p.name, p.category ?? null]));
 
-  const tvl = new Map<string, number>();
+  // Aggregate Solana TVL and total TVL per token, excluding CEX custody, L1 chains, and cross-chain bridges.
+  const solTvlById = new Map<string, number>();
+  const totTvlById = new Map<string, number>();
   for (const p of protosRes) {
+    if (isNonDefiLlamaCategory(p.category)) continue;
     const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || p.gecko_id || null;
     const solTvl = p.chainTvls?.Solana ?? 0;
-    if (g && solTvl > 0) tvl.set(g, (tvl.get(g) ?? 0) + solTvl);
+    const totTvl = p.tvl ?? 0;
+    if (g && solTvl > 0) solTvlById.set(g, (solTvlById.get(g) ?? 0) + solTvl);
+    if (g && totTvl > 0) totTvlById.set(g, (totTvlById.get(g) ?? 0) + totTvl);
+  }
+  // Keep only Solana-primary protocols (≥50% of TVL on Solana) so Solana TVL is comparable to token mcap.
+  const tvl = new Map<string, number>();
+  for (const [g, sol] of solTvlById) {
+    const tot = totTvlById.get(g) ?? sol;
+    if (tot > 0 && sol / tot >= 0.5) tvl.set(g, sol);
   }
 
   const fees30d = new Map<string, number>();
   for (const p of feesRes.protocols ?? []) {
-    const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || null;
+    if (isNonDefiLlamaCategory(p.category ?? ownCategory.get(p.name))) continue;
+    const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || p.gecko_id || null;
     const f30 = p.total30d ?? 0;
     if (g && f30 > 0) fees30d.set(g, (fees30d.get(g) ?? 0) + f30);
   }
@@ -182,9 +221,10 @@ export async function computeStrategies(
   existingCharts?: Map<string, [number, number][]>,
 ): Promise<{ views: BasketView[]; tokens: Record<string, TokenMeta> }> {
   const [
-    solMints,
-    stableList,
+    catalog,
+    excludedList,
     cachedMemes,
+    cachedPumpFun,
     solEco1,
     solEco2,
     solMemes,
@@ -194,12 +234,13 @@ export async function computeStrategies(
     trendingPools,
     llama,
   ] = await Promise.all([
-    cachedSolanaMints(),
-    cachedStablecoinIds(),
+    cachedSolanaCatalog(),
+    cachedExcludedIds(),
     cachedMemeIds(),
+    cachedPumpFunIds(),
     marketCategory("solana-ecosystem", 150, 1),
     marketCategory("solana-ecosystem", 150, 2).catch(() => [] as MarketCoin[]),
-    marketCategory("solana-meme-coins", 60, 1).catch(() => [] as MarketCoin[]),
+    marketCategory("solana-meme-coins", 250, 1).catch(() => [] as MarketCoin[]),
     marketCategory("decentralized-finance-defi", 250, 1).catch(() => [] as MarketCoin[]),
     marketCategory("depin", 150, 1).catch(() => [] as MarketCoin[]),
     marketCategory("artificial-intelligence", 150, 1).catch(() => [] as MarketCoin[]),
@@ -209,18 +250,25 @@ export async function computeStrategies(
 
   if (solEco1.length === 0) throw new Error("CoinGecko solana-ecosystem feed returned empty");
 
-  const stableIds = new Set(stableList);
+  const solMints = catalog.mints;
+  const nativeIds = new Set(catalog.nativeIds);
+  const isSolanaNative = (id: string) => nativeIds.has(id) && Boolean(solMints[id]);
+
+  const excludedIds = new Set(excludedList);
   const memeIds = new Set([...solMemes.map((m) => m.id), ...cachedMemes]);
+  const pumpFunIds = new Set(cachedPumpFun);
+  const sectorProtocolIds = new Set([...defi, ...depin, ...ai].map((c) => c.id));
   const sol30d = solEco1.find((c) => c.id === "solana")?.price_change_percentage_30d_in_currency ?? 0;
 
-  // Deduplicate candidate market coins with Solana SPL mints to batch-check onchain DEX liquidity & decimals.
+  // Deduplicate Solana-native candidate market coins to batch-check onchain DEX liquidity & SPL decimals.
   // Keep lower volume threshold ($25k) for AI/DePIN so valid sector picks aren't pre-filtered before liquidity checks.
   const candidateMap = new Map<string, MarketCoin & { mint: string }>();
   const addCandidates = (list: MarketCoin[], minVol: number, cap: number) => {
     let added = 0;
     for (const c of list) {
+      if (!isSolanaNative(c.id)) continue;
       const mint = solMints[c.id];
-      if (!mint || isExcludedAsset(c, stableIds)) continue;
+      if (!mint || isExcludedAsset(c, excludedIds)) continue;
       if ((c.total_volume ?? 0) < minVol) continue;
       if (!candidateMap.has(c.id)) candidateMap.set(c.id, { ...c, mint });
       if (++added >= cap) break;
@@ -235,14 +283,17 @@ export async function computeStrategies(
   const onchainByMint = await solanaTokensMulti([...candidateMap.values()].map((c) => c.mint));
 
   const enrich = (c: MarketCoin): EnrichedCoin | null => {
+    if (!isSolanaNative(c.id)) return null;
     const mint = solMints[c.id];
-    if (!mint || isExcludedAsset(c, stableIds)) return null;
+    if (!mint || isExcludedAsset(c, excludedIds)) return null;
     const oc = onchainByMint[mint];
+    const decimals = oc?.decimals ?? existingTokens[c.id]?.decimals ?? null;
+    if (decimals == null) return null;
     return {
       ...c,
-      symbol: (c.symbol || "").toUpperCase(),
+      symbol: (c.symbol || "").replace(/^\$+/, "").toUpperCase(),
       mint,
-      decimals: oc?.decimals ?? existingTokens[c.id]?.decimals ?? 6,
+      decimals,
       dexReserveUsd: Number(oc?.total_reserve_in_usd ?? 0),
       dexVol24Usd: Number(oc?.volume_usd?.h24 ?? 0),
     };
@@ -263,16 +314,22 @@ export async function computeStrategies(
       .filter((t) => isLiquidSol(t)),
   );
 
-  // Clean liquid trending pools (GeckoTerminal)
+  // Clean liquid trending pools (GeckoTerminal): must be Solana-native, canonical SPL mint, known decimals, non-excluded.
   const cleanPools = trendingPools.filter(
-    (p) => !isExcludedAsset(p, stableIds) && p.reserveUsd >= 150_000 && p.vol24Usd >= 200_000,
+    (p) =>
+      isSolanaNative(p.id) &&
+      solMints[p.id] === p.mint &&
+      !isExcludedAsset(p, excludedIds) &&
+      (p.decimals ?? existingTokens[p.id]?.decimals) != null &&
+      p.reserveUsd >= 150_000 &&
+      p.vol24Usd >= 200_000,
   );
 
   // Fetch CoinGecko community sentiment for top 18 liquid Solana ecosystem tokens (bounded pool).
   const sentimentCandidates = ecoLiquid.slice(0, 18);
   const sentimentData = await cgPool(sentimentCandidates, 8, async (t) => ({ coin: t, sent: await coinSentiment(t.id) }));
 
-  // Build scored picks for each of the 8 strategies.
+  // Build scored picks for each live strategy.
   const metaPool = new Map<string, TokenMeta & { price: number | null }>();
   const registerCoin = (t: EnrichedCoin) => {
     if (!metaPool.has(t.id)) {
@@ -292,11 +349,13 @@ export async function computeStrategies(
     if (!prev) {
       const mkt = candidateMap.get(p.id);
       const mktImg = mkt?.image ? mkt.image.replace("/large/", "/small/") : null;
+      const decimals = p.decimals ?? existingTokens[p.id]?.decimals ?? null;
+      if (decimals == null) return;
       metaPool.set(p.id, {
-        symbol: p.symbol,
-        name: p.name,
+        symbol: (mkt?.symbol ?? p.symbol).replace(/^\$+/, "").toUpperCase(),
+        name: mkt?.name ?? p.name,
         mint: p.mint,
-        decimals: p.decimals ?? existingTokens[p.id]?.decimals ?? 6,
+        decimals,
         image: p.image ?? mktImg ?? existingTokens[p.id]?.image ?? null,
         price: p.price ?? mkt?.current_price ?? null,
       });
@@ -373,7 +432,10 @@ export async function computeStrategies(
   {
     const scored: Scored[] = [];
     for (const t of ecoLiquid) {
-      if (memeIds.has(t.id) || !t.market_cap || !t.fully_diluted_valuation || t.fully_diluted_valuation <= 0) continue;
+      const isUncategorizedPumpMeme = pumpFunIds.has(t.id) && !sectorProtocolIds.has(t.id);
+      if (memeIds.has(t.id) || isUncategorizedPumpMeme || !t.market_cap || !t.fully_diluted_valuation || t.fully_diluted_valuation <= 0) {
+        continue;
+      }
       const fl = t.market_cap / t.fully_diluted_valuation;
       if (fl < 0.7 || fl > 1.05) continue;
       registerCoin(t);
@@ -437,12 +499,12 @@ export async function computeStrategies(
     scoredByStrategy.set("solana-defi", scored);
   }
 
-  // 7. Solana AI & DePIN (CoinGecko AI + DePIN categories with active Solana SPL pools)
+  // 7. Solana AI & DePIN (CoinGecko AI + DePIN categories, Solana-native non-meme tokens with active SPL pools)
   {
     const scored: Scored[] = [];
     const list = dedupeById([...depin, ...ai].map(enrich).filter((t) => isLiquidSol(t, 100_000, 25_000)));
     for (const t of list) {
-      if (!t.market_cap) continue;
+      if (!t.market_cap || memeIds.has(t.id)) continue;
       registerCoin(t);
       scored.push({
         id: t.id,

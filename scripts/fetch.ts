@@ -14,7 +14,14 @@ import { mean } from "../src/engine/series.ts";
 import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
 
 type Overview = {
-  protocols: { name: string; displayName: string; parentProtocol?: string; totalAllTime?: number | null }[];
+  protocols: {
+    name: string;
+    displayName: string;
+    category?: string | null;
+    gecko_id?: string | null;
+    parentProtocol?: string;
+    totalAllTime?: number | null;
+  }[];
   totalDataChartBreakdown: [number, Record<string, number>][];
 };
 type Lite = {
@@ -55,13 +62,17 @@ async function main() {
   );
   const lite = await cached<Lite>("llama/protocols2", "https://api.llama.fi/lite/protocols2");
   const parentGecko = new Map(lite.parentProtocols.map((p) => [p.id, p.gecko_id]));
-  const all = await cached<{ name: string; gecko_id: string | null }[]>("llama/protocols", "https://api.llama.fi/protocols");
+  const all = await cached<{ name: string; category?: string | null; gecko_id: string | null }[]>("llama/protocols", "https://api.llama.fi/protocols");
   const ownGecko = new Map(all.map((p) => [p.name, p.gecko_id]));
+  const ownCategory = new Map(all.map((p) => [p.name, p.category ?? null]));
+  const isNonAppCategory = (cat?: string | null) =>
+    Boolean(cat && (/^(cex|chain)$/i.test(cat.trim()) || /bridge/i.test(cat)));
   const geckoOf = new Map<string, string>();
   const appsOf = new Map<string, Set<string>>();
   for (const src of [ov, feesOv, holdRevOv]) {
     for (const p of src.protocols) {
-      const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || null;
+      if (isNonAppCategory(p.category ?? ownCategory.get(p.name))) continue;
+      const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || p.gecko_id || null;
       if (!g) continue;
       geckoOf.set(p.displayName, g);
       geckoOf.set(p.name, g);
@@ -98,27 +109,43 @@ async function main() {
   for (const c of inactive) if (!listed.has(c.id)) listed.set(c.id, { ...c, delisted: true });
 
   // A Solana app token: the token's apps earn at least half their all-time
-  // revenue on Solana (drops bridged copies of tokens from other chains).
-  const allChains = await cached<Overview>(
-    "llama/revenue-all",
-    "https://api.llama.fi/overview/fees?dataType=dailyRevenue&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true",
-  );
+  // Solana-tracked revenue (or fees, if revenue is 0) on Solana, and is not a deprecated [OLD] entry.
+  const [allChainsRev, allChainsFees] = await Promise.all([
+    cached<Overview>(
+      "llama/revenue-all",
+      "https://api.llama.fi/overview/fees?dataType=dailyRevenue&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true",
+    ),
+    cached<Overview>(
+      "llama/fees-all",
+      "https://api.llama.fi/overview/fees?dataType=dailyFees&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true",
+    ),
+  ]);
   const revTotal = (o: Overview) => {
     const m = new Map<string, number>();
     for (const p of o.protocols) {
-      const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name);
+      if (isNonAppCategory(p.category ?? ownCategory.get(p.name))) continue;
+      const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || p.gecko_id;
       if (g) m.set(g, (m.get(g) ?? 0) + (p.totalAllTime ?? 0));
     }
     return m;
   };
-  const solTotal = revTotal(ov);
-  const allTotal = revTotal(allChains);
-  const solShare = (g: string) => (solTotal.get(g) ?? 0) / Math.max(1, allTotal.get(g) ?? 0);
+  const solRevTotal = revTotal(ov);
+  const allRevTotal = revTotal(allChainsRev);
+  const solFeeTotal = revTotal(feesOv);
+  const allFeeTotal = revTotal(allChainsFees);
+  const solShare = (g: string) => {
+    const ar = allRevTotal.get(g) ?? 0;
+    if (ar > 0) return (solRevTotal.get(g) ?? 0) / ar;
+    const af = allFeeTotal.get(g) ?? 0;
+    return af > 0 ? (solFeeTotal.get(g) ?? 0) / af : 0;
+  };
 
-  const noMint = [...revenue.keys()].filter((g) => !listed.get(g)?.platforms?.solana);
-  const elsewhere = [...revenue.keys()].filter((g) => listed.get(g)?.platforms?.solana && solShare(g) < 0.5);
-  const ids = [...revenue.keys()].filter((g) => listed.get(g)?.platforms?.solana && solShare(g) >= 0.5);
-  console.log(`tokens with Solana revenue: ${revenue.size}; Solana app tokens: ${ids.length}`);
+  const allKeys = [...new Set([...revenue.keys(), ...fees.keys(), ...holdersRevenue.keys()])];
+  const isDeprecated = (g: string) => /\[old\]|\(old\)|deprecated/i.test(listed.get(g)?.name ?? "");
+  const noMint = allKeys.filter((g) => !listed.get(g)?.platforms?.solana);
+  const elsewhere = allKeys.filter((g) => listed.get(g)?.platforms?.solana && solShare(g) < 0.5);
+  const ids = allKeys.filter((g) => listed.get(g)?.platforms?.solana && !isDeprecated(g) && solShare(g) >= 0.5);
+  console.log(`tokens with Solana fees/revenue: ${allKeys.length}; Solana app tokens: ${ids.length}`);
   console.log(`excluded, no Solana mint: ${noMint.join(", ")}`);
   console.log(`excluded, most revenue on other chains: ${elsewhere.map((g) => `${g} (${(solShare(g) * 100).toFixed(0)}%)`).join(", ")}`);
 

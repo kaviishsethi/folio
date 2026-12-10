@@ -117,19 +117,36 @@ export type TrendingPoolRow = {
 };
 
 /**
- * CoinGecko coin id -> Solana SPL mint address.
+ * Protocols that officially migrated their native token & network to Solana,
+ * where CoinGecko still lists their legacy origin chain first in `platforms`.
+ */
+const SOLANA_MIGRATED_IDS = new Set(["render-token"]);
+
+/**
+ * CoinGecko coin id -> Solana SPL mint address, plus which IDs are Solana-native
+ * (primary platform is Solana, or an official full-network migration to Solana).
  * Cached for 24h because the ~18k coin directory rarely changes and is ~5MB.
  */
-export async function cachedSolanaMints(): Promise<Record<string, string>> {
+export async function cachedSolanaCatalog(): Promise<{ mints: Record<string, string>; nativeIds: string[] }> {
   "use cache";
   cacheLife({ stale: 3600, revalidate: 86_400, expire: 86_400 * 7 });
   const list = await cg<{ id: string; platforms?: Record<string, string | null> }[]>("/coins/list?include_platform=true");
-  const out: Record<string, string> = {};
+  const mints: Record<string, string> = {};
+  const nativeIds: string[] = [];
   for (const c of list) {
     const m = c.platforms?.solana;
-    if (m && typeof m === "string" && m.length >= 32) out[c.id] = m;
+    if (m && typeof m === "string" && m.length >= 32) {
+      mints[c.id] = m;
+      const primary = Object.keys(c.platforms ?? {}).find((k) => Boolean(c.platforms?.[k]));
+      if (primary === "solana" || SOLANA_MIGRATED_IDS.has(c.id)) nativeIds.push(c.id);
+    }
   }
-  return out;
+  return { mints, nativeIds };
+}
+
+/** CoinGecko coin id -> Solana SPL mint address (24h cached). */
+export async function cachedSolanaMints(): Promise<Record<string, string>> {
+  return (await cachedSolanaCatalog()).mints;
 }
 
 /** CoinGecko category market snapshots (7d & 30d returns included). */
@@ -139,23 +156,52 @@ export async function marketCategory(category: string, perPage = 150, page = 1):
   );
 }
 
-/** Dynamic list of CoinGecko stablecoin IDs so strategies never hold USD/EUR pegs. */
-export async function cachedStablecoinIds(): Promise<string[]> {
+const EXCLUDED_CATEGORIES = [
+  "stablecoins",
+  "liquid-staking-tokens",
+  "wrapped-tokens",
+  "bridged-tokens",
+  "tokenized-stock",
+  "tokenized-pre-ipo-stocks",
+] as const;
+
+/** Dynamic CoinGecko exclusion set: stablecoins, LSTs, wrapped/bridged assets, and tokenized stocks/pre-IPOs (24h cached). */
+export async function cachedExcludedIds(): Promise<string[]> {
   "use cache";
   cacheLife({ stale: 3600, revalidate: 86_400, expire: 86_400 * 7 });
-  const rows = await cg<{ id: string }[]>(
-    "/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=250&page=1",
+  const lists = await Promise.all(
+    EXCLUDED_CATEGORIES.map((cat) =>
+      cg<{ id: string }[]>(
+        `/coins/markets?vs_currency=usd&category=${cat}&order=market_cap_desc&per_page=250&page=1`,
+      ).catch((e) => {
+        if (cat === "stablecoins") throw e;
+        return [] as { id: string }[];
+      }),
+    ),
   );
-  return rows.map((r) => r.id);
+  return [...new Set(lists.flatMap((rows) => rows.map((r) => r.id)))];
 }
 
-/** Dynamic list of CoinGecko meme token IDs (24h cache) so Fair Float excludes memes without refetching every 15m. */
+/** Dynamic list of CoinGecko meme token IDs (24h cached) so non-meme strategies never pick memes. */
 export async function cachedMemeIds(): Promise<string[]> {
   "use cache";
   cacheLife({ stale: 3600, revalidate: 86_400, expire: 86_400 * 7 });
+  const [memes, aiMemes] = await Promise.all([
+    cg<{ id: string }[]>("/coins/markets?vs_currency=usd&category=meme-token&order=market_cap_desc&per_page=250&page=1"),
+    cg<{ id: string }[]>(
+      "/coins/markets?vs_currency=usd&category=ai-meme-coins&order=market_cap_desc&per_page=100&page=1",
+    ).catch(() => [] as { id: string }[]),
+  ]);
+  return [...new Set([...memes, ...aiMemes].map((r) => r.id))];
+}
+
+/** Dynamic list of CoinGecko Pump.fun Ecosystem IDs (24h cached) so untagged Pump.fun meme launches stay out of Fair Float. */
+export async function cachedPumpFunIds(): Promise<string[]> {
+  "use cache";
+  cacheLife({ stale: 3600, revalidate: 86_400, expire: 86_400 * 7 });
   const rows = await cg<{ id: string }[]>(
-    "/coins/markets?vs_currency=usd&category=meme-token&order=market_cap_desc&per_page=250&page=1",
-  );
+    "/coins/markets?vs_currency=usd&category=pump-fun&order=market_cap_desc&per_page=250&page=1",
+  ).catch(() => [] as { id: string }[]);
   return rows.map((r) => r.id);
 }
 
@@ -221,7 +267,7 @@ export async function solanaTrendingPools(): Promise<TrendingPoolRow[]> {
         const rawImg = tok.image_url && tok.image_url !== "missing.png" ? tok.image_url.replace("/large/", "/small/") : null;
         byId.set(tok.coingecko_coin_id, {
           id: tok.coingecko_coin_id,
-          symbol: (tok.symbol || "").toUpperCase(),
+          symbol: (tok.symbol || "").replace(/^\$+/, "").toUpperCase(),
           name: tok.name || tok.symbol || tok.coingecko_coin_id,
           mint: tok.address,
           decimals: tok.decimals ?? null,
