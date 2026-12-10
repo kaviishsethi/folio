@@ -22,5 +22,12 @@ export default async function BasketPage({ params }: PageProps<"/b/[id]">) {
   const live = await getLive();
   const view = live.baskets.find((b) => b.id === id);
   if (!view) notFound();
-  return <BasketScreen view={view} solPrice={live.solPrice} meta={live.tokens} />;
+  return (
+    <BasketScreen
+      view={view}
+      solPrice={live.solPrice}
+      meta={live.tokens}
+      method={{ cost: live.cost, universe: live.universe, snapshot: live.snapshot }}
+    />
+  );
 }

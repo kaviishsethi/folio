@@ -80,7 +80,7 @@ type EnrichedCoin = MarketCoin & {
   dexVol24Usd: number;
 };
 
-/** Compute a 30-day weighted current-mix price curve normalized to 1.0 on day 0. */
+/** Compute a 30-day weighted current-mix price curve normalized to 1.0 on day 0, with SOL benchmark. */
 function buildMixSeries(
   rows: { id: string; weight: number }[],
   solWeight: number,
@@ -93,7 +93,7 @@ function buildMixSeries(
   // Map each token's prices onto daily buckets [0..DAYS-1] with carry-forward.
   const aligned = new Map<string, number[]>();
   const needed = new Set(rows.map((r) => r.id));
-  if (solWeight > 0) needed.add("solana");
+  needed.add("solana");
 
   for (const id of needed) {
     const raw = charts.get(id) ?? [];
@@ -123,9 +123,9 @@ function buildMixSeries(
     const s = aligned.get(r.id);
     if (s) parts.push({ series: s, weight: r.weight });
   }
-  if (solWeight > 0) {
-    const s = aligned.get("solana");
-    if (s) parts.push({ series: s, weight: solWeight });
+  const solSeries = aligned.get("solana");
+  if (solWeight > 0 && solSeries) {
+    parts.push({ series: solSeries, weight: solWeight });
   }
   if (parts.length === 0) return [];
 
@@ -136,9 +136,45 @@ function buildMixSeries(
     for (const p of parts) {
       val += (p.weight / totalW) * (p.series[d] / p.series[0]);
     }
-    out.push({ t: startDay + d * DAY, v: val });
+    const sol = solSeries ? solSeries[d] / solSeries[0] : undefined;
+    out.push({ t: startDay + d * DAY, v: val, ...(sol != null ? { sol } : {}) });
   }
   return out;
+}
+
+type LlamaProto = { name: string; gecko_id?: string | null; parentProtocol?: string | null; chainTvls?: Record<string, number> };
+type LlamaLite = { parentProtocols?: { id: string; gecko_id?: string | null }[] };
+type LlamaFeeOverview = { protocols?: { name: string; parentProtocol?: string | null; total30d?: number | null }[] };
+
+async function fetchLlamaSolanaMetrics(): Promise<{ tvl: Map<string, number>; fees30d: Map<string, number> }> {
+  const [protosRes, liteRes, feesRes] = await Promise.all([
+    fetch("https://api.llama.fi/protocols", { signal: AbortSignal.timeout(12_000) })
+      .then((r) => (r.ok ? (r.json() as Promise<LlamaProto[]>) : ([] as LlamaProto[])))
+      .catch(() => [] as LlamaProto[]),
+    fetch("https://api.llama.fi/lite/protocols2", { signal: AbortSignal.timeout(12_000) })
+      .then((r) => (r.ok ? (r.json() as Promise<LlamaLite>) : ({} as LlamaLite)))
+      .catch(() => ({} as LlamaLite)),
+    fetch("https://api.llama.fi/overview/fees/solana?dataType=dailyFees&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true", { signal: AbortSignal.timeout(12_000) })
+      .then((r) => (r.ok ? (r.json() as Promise<LlamaFeeOverview>) : ({} as LlamaFeeOverview)))
+      .catch(() => ({} as LlamaFeeOverview)),
+  ]);
+  const parentGecko = new Map((liteRes.parentProtocols ?? []).map((p) => [p.id, p.gecko_id ?? null]));
+  const ownGecko = new Map(protosRes.map((p) => [p.name, p.gecko_id ?? null]));
+
+  const tvl = new Map<string, number>();
+  for (const p of protosRes) {
+    const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || p.gecko_id || null;
+    const solTvl = p.chainTvls?.Solana ?? 0;
+    if (g && solTvl > 0) tvl.set(g, (tvl.get(g) ?? 0) + solTvl);
+  }
+
+  const fees30d = new Map<string, number>();
+  for (const p of feesRes.protocols ?? []) {
+    const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || null;
+    const f30 = p.total30d ?? 0;
+    if (g && f30 > 0) fees30d.set(g, (fees30d.get(g) ?? 0) + f30);
+  }
+  return { tvl, fees30d };
 }
 
 export async function computeStrategies(
@@ -156,6 +192,7 @@ export async function computeStrategies(
     depin,
     ai,
     trendingPools,
+    llama,
   ] = await Promise.all([
     cachedSolanaMints(),
     cachedStablecoinIds(),
@@ -167,6 +204,7 @@ export async function computeStrategies(
     marketCategory("depin", 150, 1).catch(() => [] as MarketCoin[]),
     marketCategory("artificial-intelligence", 150, 1).catch(() => [] as MarketCoin[]),
     solanaTrendingPools().catch(() => [] as TrendingPoolRow[]),
+    fetchLlamaSolanaMetrics(),
   ]);
 
   if (solEco1.length === 0) throw new Error("CoinGecko solana-ecosystem feed returned empty");
@@ -348,6 +386,41 @@ export async function computeStrategies(
     scoredByStrategy.set("fair-float", scored);
   }
 
+  // 5b. TVL Value (DefiLlama Solana TVL / CoinGecko mcap, $5M+ Solana TVL)
+  {
+    const scored: Scored[] = [];
+    for (const t of ecoLiquid) {
+      const tvl = llama.tvl.get(t.id) ?? 0;
+      if (tvl < 5_000_000 || !t.market_cap || t.market_cap < 10_000_000) continue;
+      const ratio = tvl / t.market_cap;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: ratio,
+        receipt: `${ratio.toFixed(ratio < 10 ? 2 : 1)}× TVL/mcap · ${usdCompact(tvl)} TVL`,
+      });
+    }
+    scoredByStrategy.set("tvl-value", scored);
+  }
+
+  // 5c. Capital Efficiency (DefiLlama annualized 30d Solana fees / Solana TVL, $5M+ TVL)
+  {
+    const scored: Scored[] = [];
+    for (const t of ecoLiquid) {
+      const tvl = llama.tvl.get(t.id) ?? 0;
+      const f30 = llama.fees30d.get(t.id) ?? 0;
+      if (tvl < 5_000_000 || f30 < 100_000) continue;
+      const annRatio = ((f30 * 365) / 30 / tvl) * 100;
+      registerCoin(t);
+      scored.push({
+        id: t.id,
+        score: annRatio,
+        receipt: `${annRatio.toFixed(annRatio < 10 ? 1 : 0)}% fee yield on TVL · ${usdCompact(tvl)} TVL`,
+      });
+    }
+    scoredByStrategy.set("capital-efficiency", scored);
+  }
+
   // 6. Solana DeFi (CoinGecko DeFi category with verified onchain Solana DEX liquidity)
   {
     const scored: Scored[] = [];
@@ -398,7 +471,7 @@ export async function computeStrategies(
 
   // Resolve target weights for every strategy and collect unique token IDs for 30d mix charts.
   const built: { def: StrategyDef; rows: Row[]; sol: number }[] = [];
-  const chartIds = new Set<string>();
+  const chartIds = new Set<string>(["solana"]);
   const tokens: Record<string, TokenMeta> = {};
 
   for (const def of STRATEGIES) {

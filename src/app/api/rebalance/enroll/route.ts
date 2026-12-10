@@ -49,7 +49,7 @@ function parseMeta(x: unknown): AutoEnrollment["meta"] {
 export async function POST(req: Request) {
   try {
     const { userId, wallet } = await verifyPrivyRequest(req);
-    if (!wallet) throw new HttpError(400, "No Solana embedded wallet on this account");
+    if (!wallet) throw new HttpError(400, "No Solana account found");
     const body = (await req.json().catch(() => ({}))) as Body;
     if (typeof body.basketId !== "string") throw new HttpError(400, "basketId required");
     const view = (await getLive()).baskets.find((b) => b.id === body.basketId);

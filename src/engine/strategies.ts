@@ -62,6 +62,24 @@ export const STRATEGIES: StrategyDef[] = [
     cadence: "Live · 15m",
     source: "CoinGecko Pro",
   },
+  {
+    id: "tvl-value",
+    name: "TVL Value",
+    subtitle: "Most Solana TVL per dollar of market cap",
+    sentence: "Liquid Solana protocols ($5M+ Solana TVL) ranked by DefiLlama TVL divided by CoinGecko market cap.",
+    group: "signal",
+    cadence: "Live · 15m",
+    source: "DefiLlama · CoinGecko",
+  },
+  {
+    id: "capital-efficiency",
+    name: "Capital Efficiency",
+    subtitle: "Highest fees earned per dollar of TVL",
+    sentence: "Liquid Solana protocols ($5M+ Solana TVL) ranked by annualized 30-day DefiLlama fees divided by TVL.",
+    group: "signal",
+    cadence: "Live · 15m",
+    source: "DefiLlama · CoinGecko",
+  },
 
   // ---- Sector baskets (CoinGecko categories verified for onchain Solana liquidity) ----
   {

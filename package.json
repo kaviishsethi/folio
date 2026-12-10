@@ -14,7 +14,8 @@
     "data": "npm run data:fetch && npm run data:checks && npm run data:build && npm run data:freeze",
     "data:freeze": "node scripts/freeze.ts",
     "rebalance:run": "node scripts/rebalance-cron.ts",
-    "privy:setup": "node scripts/privy-setup.ts"
+    "privy:setup": "node scripts/privy-setup.ts",
+    "covers": "node scripts/covers.ts"
   },
   "dependencies": {
     "@privy-io/node": "^0.43.0",

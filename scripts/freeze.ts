@@ -11,8 +11,24 @@ const now = new Date().toISOString();
 const live: LiveFile = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { since: now.slice(0, 10), months: [] };
 
 const date = bf.equalWeight.date;
-if (live.months.some((m) => m.date === date)) {
-  console.log(`${date} already frozen; nothing to do`);
+const existing = live.months.find((m) => m.date === date);
+if (existing) {
+  // Never overwrite already-frozen baskets, but register any newly added basket definitions.
+  let added = 0;
+  for (const b of bf.baskets) {
+    if (existing.baskets[b.id]) continue;
+    const m = b.months.find((x) => x.date === date);
+    if (m) {
+      existing.baskets[b.id] = { holdings: m.holdings, sol: m.sol, out: m.out };
+      added++;
+    }
+  }
+  if (added > 0) {
+    writeFileSync(path, JSON.stringify(live, null, 1) + "\n");
+    console.log(`added ${added} new basket(s) to frozen ${date}`);
+  } else {
+    console.log(`${date} already frozen; nothing to do`);
+  }
 } else {
   const baskets: LiveFile["months"][number]["baskets"] = {};
   for (const b of bf.baskets) {

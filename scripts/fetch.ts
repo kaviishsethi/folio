@@ -29,10 +29,18 @@ const START = Date.UTC(2022, 0, 1);
 async function main() {
   console.log(`snapshot ${SNAPSHOT} → ${CACHE}`);
 
-  // 1. Revenue by token (sum of every Solana sub-protocol that maps to the token).
+  // 1. Revenue, total fees, and holders revenue by token (sum of every Solana sub-protocol that maps to the token).
   const ov = await cached<Overview>(
     "llama/revenue-solana",
     "https://api.llama.fi/overview/fees/solana?dataType=dailyRevenue&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=false",
+  );
+  const feesOv = await cached<Overview>(
+    "llama/fees-solana",
+    "https://api.llama.fi/overview/fees/solana?dataType=dailyFees&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=false",
+  );
+  const holdRevOv = await cached<Overview>(
+    "llama/holders-revenue-solana",
+    "https://api.llama.fi/overview/fees/solana?dataType=dailyHoldersRevenue&excludeTotalDataChart=true&excludeTotalDataChartBreakdown=false",
   );
   const lite = await cached<Lite>("llama/protocols2", "https://api.llama.fi/lite/protocols2");
   const parentGecko = new Map(lite.parentProtocols.map((p) => [p.id, p.gecko_id]));
@@ -40,26 +48,36 @@ async function main() {
   const ownGecko = new Map(all.map((p) => [p.name, p.gecko_id]));
   const geckoOf = new Map<string, string>();
   const appsOf = new Map<string, Set<string>>();
-  for (const p of ov.protocols) {
-    const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || null;
-    if (!g) continue;
-    geckoOf.set(p.displayName, g);
-    geckoOf.set(p.name, g);
-  }
-  const revenue = new Map<string, Map<number, number>>();
-  for (const [ts, row] of ov.totalDataChartBreakdown) {
-    const d = dayIndex(ts * 1000, START);
-    if (d < 0) continue;
-    for (const [name, v] of Object.entries(row)) {
-      const g = geckoOf.get(name);
+  for (const src of [ov, feesOv, holdRevOv]) {
+    for (const p of src.protocols) {
+      const g = (p.parentProtocol && parentGecko.get(p.parentProtocol)) || ownGecko.get(p.name) || null;
       if (!g) continue;
-      if (!revenue.has(g)) revenue.set(g, new Map());
-      const m = revenue.get(g)!;
-      m.set(d, (m.get(d) ?? 0) + v);
-      if (!appsOf.has(g)) appsOf.set(g, new Set());
-      appsOf.get(g)!.add(name);
+      geckoOf.set(p.displayName, g);
+      geckoOf.set(p.name, g);
     }
   }
+  const collectDaily = (src: Overview, trackApps = false) => {
+    const map = new Map<string, Map<number, number>>();
+    for (const [ts, row] of src.totalDataChartBreakdown) {
+      const d = dayIndex(ts * 1000, START);
+      if (d < 0) continue;
+      for (const [name, v] of Object.entries(row)) {
+        const g = geckoOf.get(name);
+        if (!g) continue;
+        if (!map.has(g)) map.set(g, new Map());
+        const m = map.get(g)!;
+        m.set(d, (m.get(d) ?? 0) + v);
+        if (trackApps) {
+          if (!appsOf.has(g)) appsOf.set(g, new Set());
+          appsOf.get(g)!.add(name);
+        }
+      }
+    }
+    return map;
+  };
+  const revenue = collectDaily(ov, true);
+  const fees = collectDaily(feesOv);
+  const holdersRevenue = collectDaily(holdRevOv);
 
   // 2. Solana mints for active and delisted CoinGecko coins.
   const active = await cg<CoinListItem[]>("cg/coins-list-active", "/coins/list?include_platform=true");
@@ -130,12 +148,16 @@ async function main() {
     const holders = await cg<Holders | null>(`cg/holders/${id}`, `/onchain/networks/solana/tokens/${mint}/holders_chart?days=max`);
     if (!chart || !("prices" in chart) || chart.prices.length === 0) return null;
     const hl = holders?.data?.attributes?.token_holders_list ?? [];
-    const rev = revenue.get(id)!;
-    // DefiLlama omits a protocol on days it has no revenue row: after the first
-    // row, a missing day counts as zero revenue.
-    const revArr: (number | null)[] = new Array(days).fill(null);
-    const firstRev = Math.min(...rev.keys());
-    for (let d = firstRev; d < days; d++) revArr[d] = rev.get(d) ?? 0;
+    const toLlamaArr = (m: Map<number, number> | undefined): (number | null)[] => {
+      const arr: (number | null)[] = new Array(days).fill(null);
+      if (!m || m.size === 0) return arr;
+      const first = Math.min(...m.keys());
+      for (let d = first; d < days; d++) arr[d] = m.get(d) ?? 0;
+      return arr;
+    };
+    const revArr = toLlamaArr(revenue.get(id));
+    const feesArr = toLlamaArr(fees.get(id));
+    const holdRevArr = toLlamaArr(holdersRevenue.get(id));
     return {
       id,
       symbol: (coin?.symbol ?? li.symbol).toUpperCase(),
@@ -151,6 +173,8 @@ async function main() {
       mcap: despike(toArr(chart.market_caps)),
       volume: toArr(chart.total_volumes),
       revenue: revArr,
+      fees: feesArr,
+      holdersRevenue: holdRevArr,
       holders: toArr(hl.map(([t, v]) => [Date.parse(t), v] as [number, number])),
     };
   })).filter((t): t is TokenData => t !== null);

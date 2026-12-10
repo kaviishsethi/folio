@@ -2,7 +2,7 @@
 import { Command } from "cmdk";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, BarChart3, LayoutGrid, Search, Wallet } from "lucide-react";
+import { ArrowUpRight, LayoutGrid, Search, SlidersHorizontal, Wallet } from "lucide-react";
 import { TokenStack } from "./TokenAvatar";
 import { pct } from "@/lib/format";
 
@@ -26,7 +26,7 @@ const GROUPS = [
 const NAV = [
   { href: "/", label: "Baskets", icon: LayoutGrid, keywords: ["home", "baskets", "discover"] },
   { href: "/portfolio", label: "Portfolio", icon: Wallet, keywords: ["positions", "holdings", "wallet"] },
-  { href: "/proof", label: "Methodology", icon: BarChart3, keywords: ["proof", "backtest", "method"] },
+  { href: "/build", label: "Build strategy", icon: SlidersHorizontal, keywords: ["build", "custom", "fundamental", "backtest", "create"] },
 ] as const;
 
 export function CommandSearch({ items }: { items: SearchBasket[] }) {
@@ -117,7 +117,7 @@ export function CommandSearch({ items }: { items: SearchBasket[] }) {
                         <span className="cmdk-item-name">{b.name}</span>
                         <span className="cmdk-item-sub">{b.subtitle}</span>
                       </span>
-                      <span className={`cmdk-item-ret mono ${b.ret30 == null ? "dim" : b.ret30 >= 0 ? "pos" : "neg"}`}>
+                      <span className={`cmdk-item-ret num ${b.ret30 == null ? "dim" : ""}`}>
                         {b.ret30 == null ? b.cadence : pct(b.ret30)}
                       </span>
                     </Command.Item>
