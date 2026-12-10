@@ -1,7 +1,7 @@
 // A basket is one metric, explained in one sentence. Adding a basket means
 // adding one entry here; screens, backtest and proof pick it up unchanged.
-import { at, sum } from "./series.ts";
-import type { TokenData } from "./types.ts";
+import { at, corpMcap, sum } from "./series.ts";
+import type { BasketUniverse, TokenData } from "./types.ts";
 
 /** What a metric returns for one token on one rebalance day. */
 export type Score = {
@@ -14,10 +14,8 @@ export type BasketDef = {
   name: string;
   subtitle: string;
   sentence: string; // the formula, in one sentence
-  /** Which tokens it ranks: Solana app tokens only (default) or apps and tokenized stocks. */
-  universe?: "protocol" | "all";
-  /** Backtest starts only once a tokenized stock is eligible. */
-  requireEquity?: boolean;
+  /** Which tokens it ranks: Solana app tokens (default) or tokenized stocks, never both. */
+  universe?: BasketUniverse;
   /** Score a token on day d using only data known before day d. */
   metric: (t: TokenData, d: number) => Score | null;
 };
@@ -121,33 +119,47 @@ export const BASKETS: BasketDef[] = [
       return { score: fees30, receipt: `${usd(fees30)} 30d fees · ${usd((fees30 * 365) / 30)}/yr run-rate` };
     },
   },
+  // Tokenized stocks (BackedFi xStocks). Fundamentals are SEC EDGAR filings, known from their `filed` date.
   {
-    id: "cross-market",
-    name: "Cross-Market",
-    subtitle: "Solana apps & tokenized stocks by risk-adjusted momentum",
-    sentence: "90-day price return divided by 90-day annualized volatility across liquid Solana app tokens and tokenized stocks.",
-    universe: "all",
-    requireEquity: true,
+    id: "stock-money-makers",
+    name: "Stock Money Makers",
+    subtitle: "Highest corporate revenue per dollar of market cap",
+    sentence: "Trailing 12-month GAAP revenue (SEC EDGAR) divided by corporate market cap across liquid BackedFi xStocks.",
+    universe: "equity",
     metric(t, d) {
-      const pNow = at(t.price, d, 3);
-      const pPrev = at(t.price, d - 90, 5);
-      if (pNow == null || pPrev == null || pNow <= 0 || pPrev <= 0) return null;
-      const rets: number[] = [];
-      for (let i = d - 89; i <= d; i++) {
-        const a = t.price[i - 1];
-        const b = t.price[i];
-        if (a != null && b != null && a > 0 && b > 0) rets.push(Math.log(b / a));
-      }
-      if (rets.length < 60) return null;
-      const m = rets.reduce((s, r) => s + r, 0) / rets.length;
-      const sumSq = rets.reduce((s, r) => s + (r - m) ** 2, 0);
-      const annVol = Math.sqrt(sumSq / (rets.length - 1)) * Math.sqrt(365);
-      if (!Number.isFinite(annVol) || annVol < 0.05) return null;
-      const r90 = pNow / pPrev - 1;
-      if (r90 <= 0) return null;
-      const score = r90 / annVol;
-      const tag = t.assetClass === "equity" ? "tokenized stock" : "Solana app";
-      return { score, receipt: `+${Math.round(r90 * 100)}% 90d · ${Math.round(annVol * 100)}% vol (${score.toFixed(2)}×) · ${tag}` };
+      const rev = t.secRevenueTtm ? at(t.secRevenueTtm, d, 3) : null;
+      const mc = corpMcap(t, d);
+      if (!rev || rev <= 0 || !mc) return null;
+      const score = (rev / mc) * 100;
+      return { score, receipt: `$${score.toFixed(score < 10 ? 1 : 0)}/yr per $100 · ${usd(rev)} TTM rev` };
+    },
+  },
+  {
+    id: "stock-earnings",
+    name: "Stock Earnings",
+    subtitle: "Highest corporate net income per dollar of market cap",
+    sentence: "Trailing 12-month GAAP net income (SEC EDGAR) divided by corporate market cap across liquid BackedFi xStocks.",
+    universe: "equity",
+    metric(t, d) {
+      const ni = t.secNetIncomeTtm ? at(t.secNetIncomeTtm, d, 3) : null;
+      const mc = corpMcap(t, d);
+      if (!ni || ni <= 0 || !mc) return null;
+      const score = (ni / mc) * 100;
+      const pe = mc / ni;
+      return { score, receipt: `$${score.toFixed(1)}/yr profit per $100 (${pe.toFixed(0)}× P/E) · ${usd(ni)} TTM` };
+    },
+  },
+  {
+    id: "stock-growth",
+    name: "Stock Growth",
+    subtitle: "Fastest year-over-year corporate revenue growth",
+    sentence: "Year-over-year trailing 12-month GAAP revenue growth (SEC EDGAR) across liquid BackedFi xStocks.",
+    universe: "equity",
+    metric(t, d) {
+      const yoy = t.secRevenueYoy ? at(t.secRevenueYoy, d, 3) : null;
+      const rev = t.secRevenueTtm ? at(t.secRevenueTtm, d, 3) : null;
+      if (yoy == null || rev == null || !(yoy > 0) || !(rev > 0)) return null;
+      return { score: yoy, receipt: `${signed(yoy)} YoY rev · ${usd(rev)} TTM` };
     },
   },
 ];

@@ -12,7 +12,7 @@ import {
   type WeightingMode,
 } from "@/engine/builder";
 import { at } from "@/engine/series";
-import { DAY } from "@/engine/types";
+import { DAY, type BasketUniverse } from "@/engine/types";
 import { loadFundamentalDataset } from "@/server/dataset";
 
 const COST = typeof bf.cost === "number" ? bf.cost : 0.0044;
@@ -20,6 +20,7 @@ const COST = typeof bf.cost === "number" ? bf.cost : 0.0044;
 function parseSpec(raw: unknown): BuilderSpec {
   if (!raw || typeof raw !== "object") throw new Error("Invalid strategy payload");
   const r = raw as Record<string, unknown>;
+  const universe: BasketUniverse = r.universe === "equity" ? "equity" : "protocol";
   const rawFactors = Array.isArray(r.factors) ? r.factors : [];
   const seen = new Set<FactorId>();
   const factors: BuilderSpec["factors"] = [];
@@ -28,7 +29,8 @@ function parseSpec(raw: unknown): BuilderSpec {
     const f = item as Record<string, unknown>;
     const id = f.id as FactorId;
     const weight = Number(f.weight);
-    if (!FACTOR_BY_ID.has(id) || seen.has(id) || !Number.isFinite(weight) || weight <= 0) continue;
+    if (FACTOR_BY_ID.get(id)?.universe !== universe) throw new Error("Every factor must come from the strategy's universe");
+    if (seen.has(id) || !Number.isFinite(weight) || weight <= 0) continue;
     seen.add(id);
     factors.push({ id, weight: Math.min(1000, weight) });
   }
@@ -39,10 +41,11 @@ function parseSpec(raw: unknown): BuilderSpec {
   const weighting: WeightingMode = r.weighting === "equal" || r.weighting === "mcap" ? r.weighting : "score";
   const cadence: BuilderCadence = r.cadence === "weekly" || r.cadence === "quarterly" ? r.cadence : "monthly";
   const minVolume30d = Math.max(100_000, Math.min(50_000_000, Number(r.minVolume30d) || 1_000_000));
-  const minMcap = Math.max(0, Math.min(2_000_000_000, Number(r.minMcap) || 0));
+  const maxMcap = universe === "equity" ? 5_000_000_000_000 : 2_000_000_000;
+  const minMcap = Math.max(0, Math.min(maxMcap, Number(r.minMcap) || 0));
   const requireRevenue = Boolean(r.requireRevenue);
 
-  return { factors, topN, cap, weighting, cadence, minVolume30d, minMcap, requireRevenue };
+  return { universe, factors, topN, cap, weighting, cadence, minVolume30d, minMcap, requireRevenue };
 }
 
 export async function POST(req: NextRequest) {
@@ -88,6 +91,7 @@ export async function POST(req: NextRequest) {
         weight: Math.round(h.weight * 1e4) / 1e4,
         receipt: h.receipt,
         price: at(t.price, latestDay, 3),
+        assetClass: t.assetClass ?? "protocol",
       };
     });
     const solOverflow = Math.round((latestPick?.sol ?? 0) * 1e4) / 1e4;
@@ -97,6 +101,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         spec,
         summary: describeSpec(spec),
+        universe: spec.universe ?? "protocol",
+        hasEquities: spec.universe === "equity",
         snapshot: ds.snapshot,
         cost: COST,
         eligibleNow,
@@ -109,7 +115,7 @@ export async function POST(req: NextRequest) {
     }
 
     const run = simulate(ds, pick, rebalDays, from, COST);
-    const ew = simulate(ds, equalWeightPicker(ds), rebalDays, from, COST);
+    const ew = simulate(ds, equalWeightPicker(ds, spec.universe ?? "protocol"), rebalDays, from, COST);
     const sol = holdSol(ds, from, COST);
     const fromMs = startMs + from * DAY;
     const fromIso = new Date(fromMs).toISOString().slice(0, 10);
@@ -131,6 +137,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       spec,
       summary: describeSpec(spec),
+      universe: spec.universe ?? "protocol",
+      hasEquities: spec.universe === "equity",
       snapshot: ds.snapshot,
       cost: COST,
       eligibleNow,

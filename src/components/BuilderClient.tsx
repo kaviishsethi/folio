@@ -20,14 +20,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   BUILDER_PRESETS,
-  FACTORS,
   FACTOR_BY_ID,
   describeSpec,
+  factorsFor,
+  presetsFor,
   type BuilderCadence,
   type BuilderSpec,
   type FactorId,
   type WeightingMode,
 } from "@/engine/builder";
+import type { BasketUniverse } from "@/engine/types";
 import { BasketChart } from "./BasketChart";
 import { Sheet } from "./Sheet";
 import { TokenAvatar } from "./TokenAvatar";
@@ -56,11 +58,14 @@ type HoldingRow = {
   weight: number;
   receipt: string;
   price: number | null;
+  assetClass?: BasketUniverse;
 };
 
 type BacktestResponse = {
   spec: BuilderSpec;
   summary: string;
+  universe?: BasketUniverse;
+  hasEquities?: boolean;
   snapshot: string;
   cost: number;
   eligibleNow: number;
@@ -108,12 +113,40 @@ const VOLS = [
   { label: "$5M", value: 5_000_000 },
   { label: "$10M", value: 10_000_000 },
 ];
-const MCAPS = [
-  { label: "Any", value: 0 },
-  { label: "$25M", value: 25_000_000 },
-  { label: "$100M", value: 100_000_000 },
-  { label: "$250M", value: 250_000_000 },
+const MCAPS: Record<BasketUniverse, { label: string; value: number }[]> = {
+  protocol: [
+    { label: "Any", value: 0 },
+    { label: "$25M", value: 25_000_000 },
+    { label: "$100M", value: 100_000_000 },
+    { label: "$250M", value: 250_000_000 },
+  ],
+  equity: [
+    { label: "Any", value: 0 },
+    { label: "$10B", value: 10_000_000_000 },
+    { label: "$100B", value: 100_000_000_000 },
+    { label: "$500B", value: 500_000_000_000 },
+  ],
+};
+const UNIVERSES: { id: BasketUniverse; label: string }[] = [
+  { id: "protocol", label: "Solana apps" },
+  { id: "equity", label: "Tokenized stocks" },
 ];
+/** Starter-card copy per universe; the floating pills mirror real factor shorts. */
+const STARTER: Record<BasketUniverse, { thesis: string; factor: string; pills: [string, string, string, string] }> = {
+  protocol: {
+    thesis: "Cash flow, buybacks, or growth presets",
+    factor: "Pick from 10 DefiLlama & CoinGecko metrics",
+    pills: ["Rev / MCap", "Fees / MCap", "90d Rev Δ", "Holders Rev"],
+  },
+  equity: {
+    thesis: "Value, earnings, or growth stock presets",
+    factor: "Pick from 7 SEC EDGAR & CoinGecko metrics",
+    pills: ["TTM Rev / MCap", "TTM NI / MCap", "YoY Rev Δ", "TTM FCF / MCap"],
+  },
+};
+const COINGECKO_API = "https://www.coingecko.com/en/api";
+const SEC_EDGAR = "https://www.sec.gov/edgar/searchedgar/companysearch";
+const DEFILLAMA = "https://defillama.com";
 /** Allocation shades, darkest for the biggest weight; colour is reserved for charts and token logos. */
 const SHADES = ["#0a0a0a", "#2e2e2e", "#4a4a4a", "#666666", "#808080", "#999999", "#b3b3b3", "#c8c8c8", "#dadada"];
 
@@ -136,8 +169,13 @@ function readSaved(): SavedStrategy[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    // Strategies saved before tokenized stocks existed carry no universe: they are Solana app strategies.
+    return (parsed as SavedStrategy[]).map((sv) => ({
+      ...sv,
+      spec: { ...sv.spec, universe: sv.spec?.universe === "equity" ? "equity" : "protocol" },
+    }));
   } catch {
     return [];
   }
@@ -150,6 +188,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
   // Stage: "start" = Glider 3-card thesis/factor/blank entry; "studio" = Glider live studio.
   const [stage, setStage] = useState<"start" | "studio">("start");
   const [picker, setPicker] = useState<"thesis" | "factor" | null>(null);
+  const [universe, setUniverse] = useState<BasketUniverse>("protocol");
 
   const [spec, setSpec] = useState<BuilderSpec>(BUILDER_PRESETS[0].spec);
   const [name, setName] = useState(BUILDER_PRESETS[0].label);
@@ -239,10 +278,21 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
   };
 
   const totalFactorWeight = useMemo(() => spec.factors.reduce((a, f) => a + f.weight, 0) || 1, [spec.factors]);
+  const activeUniverse: BasketUniverse = spec.universe === "equity" ? "equity" : "protocol";
   const availableFactors = useMemo(() => {
     const chosen = new Set(spec.factors.map((f) => f.id));
-    return FACTORS.filter((f) => !chosen.has(f.id));
-  }, [spec.factors]);
+    return factorsFor(activeUniverse).filter((f) => !chosen.has(f.id));
+  }, [spec.factors, activeUniverse]);
+
+  // Switching universe swaps in that universe's first preset, so factors can never mix.
+  const switchUniverse = (next: BasketUniverse) => {
+    if (next === activeUniverse) return;
+    const preset = presetsFor(next)[0];
+    setUniverse(next);
+    setSpec({ ...preset.spec, universe: next });
+    setName(preset.label);
+    setOpenMenu(null);
+  };
 
   const addFactor = (id: FactorId) => {
     if (spec.factors.length >= 4 || spec.factors.some((f) => f.id === id)) return;
@@ -437,7 +487,8 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
       <div className={`wrap ${s.page}`}>
         <header className={s.entryHead}>
           <h1>Create &amp; backtest</h1>
-          <p>Turn a fundamental thesis into a point-in-time backtested Solana basket.</p>
+          <p>Turn a fundamental thesis into a point-in-time backtested basket of Solana apps or tokenized stocks.</p>
+          <UniverseSwitch value={universe} onChange={setUniverse} />
         </header>
 
         <div className={s.starterGrid}>
@@ -450,7 +501,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
               <span className={`${s.orb} ${s.orb4}`}><Users size={18} strokeWidth={1.75} /></span>
             </div>
             <span className={s.starterTitle}>Start with a thesis</span>
-            <span className={s.starterSub}>Cash flow, buybacks, or growth presets</span>
+            <span className={s.starterSub}>{STARTER[universe].thesis}</span>
           </button>
 
           {/* Card 2: Start with a factor (floating metric pills) */}
@@ -458,17 +509,17 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
             <div className={s.cardArt} aria-hidden>
               <div className={s.pillCloud}>
                 <div className={s.pillCloudRow}>
-                  <span className={`${s.floatPill} ${s.fp1}`}>Rev / MCap</span>
-                  <span className={`${s.floatPill} ${s.fp2}`}>Fees / MCap</span>
+                  <span className={`${s.floatPill} ${s.fp1}`}>{STARTER[universe].pills[0]}</span>
+                  <span className={`${s.floatPill} ${s.fp2}`}>{STARTER[universe].pills[1]}</span>
                 </div>
                 <div className={s.pillCloudRow}>
-                  <span className={`${s.floatPill} ${s.fp3}`}>90d Rev Δ</span>
-                  <span className={`${s.floatPill} ${s.fp4}`}>Holders Rev</span>
+                  <span className={`${s.floatPill} ${s.fp3}`}>{STARTER[universe].pills[2]}</span>
+                  <span className={`${s.floatPill} ${s.fp4}`}>{STARTER[universe].pills[3]}</span>
                 </div>
               </div>
             </div>
             <span className={s.starterTitle}>Start with a factor</span>
-            <span className={s.starterSub}>Pick from 10 DefiLlama &amp; CoinGecko metrics</span>
+            <span className={s.starterSub}>{STARTER[universe].factor}</span>
           </button>
 
           {/* Card 3: Start blank (warm sand wash, concentric rings + plus — Glider right card) */}
@@ -478,8 +529,9 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
             onClick={() =>
               openStudioWith(
                 {
-                  name: "Custom Strategy",
-                  factors: [{ id: "rev_yield", weight: 100 }],
+                  universe,
+                  name: universe === "equity" ? "Custom Stock Strategy" : "Custom Strategy",
+                  factors: [{ id: universe === "equity" ? "eq_rev_yield" : "rev_yield", weight: 100 }],
                   topN: 6,
                   cap: 0.25,
                   weighting: "score",
@@ -488,7 +540,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                   minMcap: 0,
                   requireRevenue: true,
                 },
-                "Custom Strategy",
+                universe === "equity" ? "Custom Stock Strategy" : "Custom Strategy",
               )
             }
           >
@@ -510,9 +562,19 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
             <div className={s.savedGrid}>
               {saved.map((sv) => (
                 <div key={sv.id} className={`card ${s.savedCard}`}>
-                  <button type="button" className={s.savedCardMain} onClick={() => openStudioWith(sv.spec, sv.name)}>
+                  <button
+                    type="button"
+                    className={s.savedCardMain}
+                    onClick={() => {
+                      const u = sv.spec.universe === "equity" ? "equity" : "protocol";
+                      setUniverse(u);
+                      openStudioWith({ ...sv.spec, universe: u }, sv.name);
+                    }}
+                  >
                     <b>{sv.name}</b>
-                    <small>{describeSpec(sv.spec)}</small>
+                    <small>
+                      <span className={s.savedTag}>{sv.spec.universe === "equity" ? "Stocks" : "Apps"}</span> {describeSpec(sv.spec)}
+                    </small>
                   </button>
                   <button type="button" className={s.iconX} aria-label={`Delete ${sv.name}`} onClick={() => deleteSaved(sv.id)}>
                     <Trash2 size={14} aria-hidden />
@@ -526,8 +588,8 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
         {/* Sheet: Thesis presets */}
         <Sheet open={picker === "thesis"} onClose={() => setPicker(null)} title="Start with a thesis">
           <div className={s.pickerList}>
-            {BUILDER_PRESETS.map((p) => (
-              <button key={p.id} type="button" className={s.pickerRow} onClick={() => openStudioWith(p.spec, p.label)}>
+            {presetsFor(universe).map((p) => (
+              <button key={p.id} type="button" className={s.pickerRow} onClick={() => openStudioWith({ ...p.spec, universe }, p.label)}>
                 <span>
                   <b>{p.label}</b>
                   <small>{describeSpec(p.spec)}</small>
@@ -541,7 +603,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
         {/* Sheet: Factor picker */}
         <Sheet open={picker === "factor"} onClose={() => setPicker(null)} title="Start with a fundamental factor">
           <div className={s.pickerList}>
-            {FACTORS.map((f) => (
+            {factorsFor(universe).map((f) => (
               <button
                 key={f.id}
                 type="button"
@@ -549,6 +611,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                 onClick={() =>
                   openStudioWith(
                     {
+                      universe,
                       name: f.label,
                       factors: [{ id: f.id, weight: 100 }],
                       topN: 6,
@@ -590,7 +653,9 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
     : null;
   const liveFrom = data && data.series.length > 0 ? data.series[data.series.length - 1].t + 86_400_000 : Number.MAX_SAFE_INTEGER;
   const volLabel = VOLS.find((v) => v.value === spec.minVolume30d)?.label ?? "$1M";
-  const mcapLabel = MCAPS.find((m) => m.value === spec.minMcap)?.label ?? "Any";
+  const mcaps = MCAPS[activeUniverse];
+  const mcapLabel = mcaps.find((m) => m.value === spec.minMcap)?.label ?? "Any";
+  const isEquity = activeUniverse === "equity";
   const wtLabel = spec.weighting === "equal" ? "Equal" : spec.weighting === "mcap" ? "MCap" : "Score";
   const cadLabel = spec.cadence === "weekly" ? "Weekly" : spec.cadence === "quarterly" ? "Quarterly" : "Monthly";
   const networkFee = ((holdings.length * TX_LAMPORTS + holdings.length * NEW_ACCOUNT_LAMPORTS) / LAMPORTS) * solPrice;
@@ -615,6 +680,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
           aria-label="Strategy name"
           className={s.studioTitle}
         />
+        <UniverseSwitch value={activeUniverse} onChange={switchUniverse} compact />
         {data && (
           <span className={s.studioMeta}>
             {data.eligibleNow} eligible · {data.snapshot}
@@ -802,7 +868,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
             </button>
             {openMenu === "mcap" && (
               <div className={`popover ${s.optPop}`}>
-                {MCAPS.map((m) => (
+                {mcaps.map((m) => (
                   <button key={m.value} type="button" className={s.optItem} data-on={spec.minMcap === m.value} onClick={() => { setSpec((c) => ({ ...c, minMcap: m.value })); setOpenMenu(null); }}>
                     {m.value === 0 ? "Any market cap" : `${m.label}+ market cap`}
                   </button>
@@ -850,7 +916,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
             </div>
 
             {holdings.length === 0 ? (
-              <p className="small dim">No Solana tokens currently pass all filters. Relax the volume or market cap floor above.</p>
+              <p className="small dim">No {isEquity ? "tokenized stocks" : "Solana app tokens"} currently pass all filters. Relax the volume or market cap floor above.</p>
             ) : (
               <>
                 <div className={s.allocBar} role="img" aria-label="Target allocation">
@@ -917,7 +983,26 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                 </div>
               </>
             )}
-            <p className={s.formulaFine}>{data?.summary ?? describeSpec(spec)} Net of 0.44% Jupiter swap cost; delisted tokens go to zero.</p>
+            <p className={s.formulaFine}>
+              {data?.summary ?? describeSpec(spec)} Net of {((data?.cost ?? 0.0043) * 100).toFixed(2)}% Jupiter swap cost; delisted tokens go
+              to zero.
+              {isEquity &&
+                " Tokenized stock history starts Oct 2025 (short window — do not extrapolate); corporate market cap uses xStock price × SEC-reported common shares."}{" "}
+              <a href={COINGECKO_API} target="_blank" rel="noreferrer" className={s.inlineLink}>
+                Data by CoinGecko API
+              </a>{" "}
+              and{" "}
+              {isEquity ? (
+                <a href={SEC_EDGAR} target="_blank" rel="noreferrer" className={s.inlineLink}>
+                  SEC EDGAR
+                </a>
+              ) : (
+                <a href={DEFILLAMA} target="_blank" rel="noreferrer" className={s.inlineLink}>
+                  DefiLlama
+                </a>
+              )}
+              .
+            </p>
           </section>
         </div>
 
@@ -1061,6 +1146,16 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                   <div className="trade-row"><span>Router</span><span>Jupiter Ultra</span></div>
                 </div>
 
+                {isEquity && (
+                  <div className={s.notice} role="note">
+                    <b>Non-U.S. persons only · Token-2022 controls</b>
+                    <p>
+                      Holds BackedFi xStocks (Regulation S). Not offered or available to U.S. persons or restricted jurisdictions. Mints retain
+                      issuer freeze authority, permanent delegate, and pause controls.
+                    </p>
+                  </div>
+                )}
+
                 <button type="button" className={s.ctaDark} onClick={invest} disabled={holdings.length === 0 || loading}>
                   {activeAddress ? `Invest ${usd(amount)}` : `Sign in & invest ${usd(amount)}`}
                 </button>
@@ -1071,6 +1166,18 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
           </div>
         </aside>
       </div>
+    </div>
+  );
+}
+
+function UniverseSwitch({ value, onChange, compact }: { value: BasketUniverse; onChange: (u: BasketUniverse) => void; compact?: boolean }) {
+  return (
+    <div className={`seg ${compact ? s.segCompact : s.segEntry}`} role="radiogroup" aria-label="Asset universe">
+      {UNIVERSES.map((u) => (
+        <button key={u.id} type="button" role="radio" aria-checked={value === u.id} className={value === u.id ? "on" : ""} onClick={() => onChange(u.id)}>
+          {u.label}
+        </button>
+      ))}
     </div>
   );
 }

@@ -60,7 +60,7 @@ const baskets: BasketsFile["baskets"] = [];
 for (const b of BASKETS) {
   const universe = b.universe ?? "protocol";
   const pick = basketPicker(ds, b);
-  const from = firstFullMonth(ds, pick, months, b.requireEquity ?? false);
+  const from = firstFullMonth(ds, pick, months);
   if (from == null) {
     console.log(`${b.id}: never fills ${RULES.topN} slots — skipped`);
     continue;
@@ -118,13 +118,14 @@ for (const b of BASKETS) {
 }
 
 const ewNow = equalWeightPicker(ds, "protocol")(lastMonth);
-for (const h of ewNow?.holdings ?? []) used.add(h.id);
+const ewEqNow = equalWeightPicker(ds, "equity")(lastMonth);
+for (const h of [...(ewNow?.holdings ?? []), ...(ewEqNow?.holdings ?? [])]) used.add(h.id);
 // Keep metadata for every token already frozen in the live record.
 const livePath = join(ROOT, "data/live.json");
 if (existsSync(livePath)) {
   const lf: LiveFile = JSON.parse(readFileSync(livePath, "utf8"));
   for (const m of lf.months) {
-    for (const id of m.equalWeight) used.add(id);
+    for (const id of [...m.equalWeight, ...(m.equalWeightEquity ?? [])]) used.add(id);
     for (const b of Object.values(m.baskets)) for (const h of [...b.holdings, ...(b.out ?? [])]) used.add(h.id);
   }
 }
@@ -135,6 +136,7 @@ const out: BasketsFile = {
   costSample: costs.length,
   universe: ds.tokens.filter((t) => inUniverse(t, "protocol")).length,
   equityUniverse: ds.tokens.filter((t) => t.assetClass === "equity").length,
+  equitySecUniverse: ds.tokens.filter((t) => t.assetClass === "equity" && t.secCik).length,
   tokens: Object.fromEntries(
     ds.tokens
       .filter((t) => used.has(t.id))
@@ -149,6 +151,7 @@ const out: BasketsFile = {
   ),
   baskets,
   equalWeight: { date: iso(lastMonth), ids: (ewNow?.holdings ?? []).map((h) => h.id) },
+  equalWeightEquity: { date: iso(lastMonth), ids: (ewEqNow?.holdings ?? []).map((h) => h.id) },
 };
 const missing = [...used].filter((id) => !out.tokens[id]);
 if (missing.length) throw new Error(`no dataset entry for referenced tokens: ${missing.join(", ")}`);

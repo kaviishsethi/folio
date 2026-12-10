@@ -37,7 +37,7 @@ import { balances, order, runLegs, type Balances, type Leg, type LegResult } fro
 import s from "./BasketDetail.module.css";
 
 type Meta = Record<string, TokenMeta>;
-type MethodMeta = { cost: number; universe: number; equityUniverse?: number; snapshot: string };
+type MethodMeta = { cost: number; universe: number; equityUniverse?: number; equitySecUniverse?: number; snapshot: string };
 type Props = { view: BasketView; solPrice: number; meta: Meta; method: MethodMeta };
 type LegState = "idle" | "signing" | "sending" | LegResult;
 type Run = {
@@ -491,7 +491,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
   const firstBuy = Object.keys(book).length === 0;
 
   const fundamental = view.kind === "fundamental";
-  const hasEquities = Boolean(view.hasEquities || view.rows.some((r) => r.assetClass === "equity"));
+  const isEquity = view.universe === "equity" || Boolean(view.hasEquities);
   const category = fundamental ? "Fundamentals" : view.group === "sector" ? "Sector" : "Live signal";
   const tokenCount = `${view.rows.length} token${view.rows.length === 1 ? "" : "s"}`;
   const cadence = fundamental ? "rebalanced on the 1st" : "re-picked every 15 minutes";
@@ -669,7 +669,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                       </div>
                     </dl>
 
-                    {hasEquities && (
+                    {isEquity && (
                       <div className={s.notice} role="note">
                         <b>Non-U.S. persons only · Token-2022 controls</b>
                         <p>
@@ -726,7 +726,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                 name={r.name}
                 symbol={r.symbol}
                 why={r.receipt}
-                tag={hasEquities ? (r.assetClass === "equity" ? "Tokenized stock" : "Solana app") : undefined}
+                tag={r.assetClass === "equity" ? "Tokenized stock" : undefined}
                 weight={r.weight}
                 held={owned ? heldUsd(r.mint) : null}
               />
@@ -737,7 +737,6 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                 name="Solana"
                 symbol="SOL"
                 why={`Weight above the ${RULES.cap * 100}% cap, held in SOL`}
-                tag={hasEquities ? "Solana" : undefined}
                 weight={view.sol}
                 held={owned ? heldUsd(SOL_MINT) : null}
               />
@@ -765,8 +764,8 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                   ["Measure", view.sentence],
                   [
                     "Filter",
-                    hasEquities
-                      ? `${method.universe} Solana app tokens and ${method.equityUniverse ?? 0} BackedFi xStocks, each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of 30d daily volume and ${RULES.minHistoryDays} days of price history.`
+                    isEquity
+                      ? `${method.equitySecUniverse || method.equityUniverse || 0} BackedFi xStocks with SEC 10-K/10-Q filings (out of ${method.equityUniverse ?? 0} on Solana), each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of 30d daily volume and ${RULES.minHistoryDays} days of price history.`
                       : `${method.universe} Solana app tokens, each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of daily trading volume and ${RULES.minHistoryDays} days of price history.`,
                   ],
                   [
@@ -790,12 +789,14 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
             ))}
           </ol>
           <p className={`lbl ${s.method}`}>
-            {fundamental && hasEquities ? (
+            {fundamental && isEquity ? (
               <>
-                Point-in-time backtest net of {(method.cost * 100).toFixed(2)}% per swap (75th-percentile Jupiter cost); delisted tokens go to zero.
-                Tokenized stocks on Solana date from late June 2025, so this backtest starts Oct 2025 (short history — do not extrapolate). 24/7 Solana
-                DEX prices trade when NYSE/NASDAQ are closed; dividends reinvest via Token-2022 ScaledUiAmount; CoinGecko API provides no underlying
-                reference stock price; xStocks mints retain freeze authority, permanent delegate, and pause controls and exclude U.S. persons.{" "}
+                Point-in-time backtest net of {(method.cost * 100).toFixed(2)}% per swap (the 75th-percentile Solana app Jupiter cost; xStocks route
+                cheaper). SEC EDGAR 10-K/10-Q XBRL figures are used only from their filed date, so there is no look-ahead. Corporate market cap is
+                xStock price × SEC-reported common shares; delisted tokens go to zero. Tokenized stocks on Solana date from late June 2025, so this
+                backtest starts Oct 2025 (short window — do not extrapolate). 24/7 Solana DEX prices trade when NYSE/NASDAQ are closed; dividends
+                reinvest via Token-2022 ScaledUiAmount; xStocks mints retain freeze authority, permanent delegate, and pause controls and exclude U.S.
+                persons.{" "}
               </>
             ) : fundamental ? (
               <>
@@ -811,7 +812,14 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
             <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer" className={s.inlineLink}>
               Data by CoinGecko API
             </a>
-            {view.source.includes("DefiLlama") && (
+            {fundamental && isEquity ? (
+              <>
+                {" "}and{" "}
+                <a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noreferrer" className={s.inlineLink}>
+                  SEC EDGAR
+                </a>
+              </>
+            ) : view.source.includes("DefiLlama") && (
               <>
                 {" "}and{" "}
                 <a href="https://defillama.com" target="_blank" rel="noreferrer" className={s.inlineLink}>

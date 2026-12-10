@@ -27,7 +27,7 @@ export default async function BasketPage({ params }: PageProps<"/b/[id]">) {
       view={view}
       solPrice={live.solPrice}
       meta={live.tokens}
-      method={{ cost: live.cost, universe: live.universe, equityUniverse: live.equityUniverse, snapshot: live.snapshot }}
+      method={{ cost: live.cost, universe: live.universe, equityUniverse: live.equityUniverse, equitySecUniverse: live.equitySecUniverse, snapshot: live.snapshot }}
     />
   );
 }

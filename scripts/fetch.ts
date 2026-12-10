@@ -1,13 +1,16 @@
 // Step 1 of the pipeline: pull raw data into one immutable snapshot and
 // normalise it into data/cache/<snapshot>/dataset.json (engine input).
 //
-// Universe: every token whose app has Solana revenue tracked by DefiLlama,
-// that CoinGecko lists (active or delisted) with a Solana mint. Plus BackedFi
-// xStocks (tokenized stocks & ETFs on Solana, active and delisted), used only
-// by the Cross-Market basket.
+// Two universes, never mixed in one basket:
+// - protocol: every token whose app has Solana revenue tracked by DefiLlama, that
+//   CoinGecko lists (active or delisted) with a Solana mint;
+// - equity: BackedFi xStocks (tokenized stocks & ETFs on Solana, active and
+//   delisted) with point-in-time SEC EDGAR XBRL fundamentals.
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CACHE, SNAPSHOT, cached, cg, pool, rpcCached, sha256 } from "./lib/net.ts";
+import { CACHE, SNAPSHOT, cached, cg, pool, rpcCached, secCached, sha256 } from "./lib/net.ts";
+import { buildSecDailySeries, buildTickerIndex, resolveCommonCik, trimCompanyFacts } from "./lib/sec.ts";
+import { mean } from "../src/engine/series.ts";
 import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
 
 type Overview = {
@@ -260,6 +263,29 @@ async function main() {
   }
   console.log(`BackedFi xStocks on Solana: ${equities.length} (${equities.filter((t) => t.delisted).length} delisted)`);
 
+  // 5. SEC EDGAR fundamentals for xStocks that ever traded (peak 30-day average volume ≥ $100k).
+  // Cached trimmed (trimCompanyFacts): the raw companyfacts files are ~100x larger.
+  const secIndex = buildTickerIndex(await secCached("sec/company-tickers", "https://www.sec.gov/files/company_tickers.json"));
+  const SEC_FROM = dayIndex(Date.UTC(2025, 0, 1), START);
+  const peakVol = (t: TokenData) => {
+    let peak = 0;
+    for (let d = 30; d < days; d++) peak = Math.max(peak, mean(t.volume, d - 30, d) ?? 0);
+    return peak;
+  };
+  let secTried = 0;
+  for (const t of equities) {
+    if (peakVol(t) < 100_000) continue;
+    const cik = resolveCommonCik(t.symbol, t.name, secIndex);
+    if (!cik) continue;
+    secTried++;
+    const facts = await secCached(`sec/facts-${cik}`, `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, trimCompanyFacts);
+    const s = facts ? buildSecDailySeries(facts, START, days, SEC_FROM) : null;
+    if (!s) continue;
+    t.secCik = cik;
+    Object.assign(t, s);
+  }
+  console.log(`SEC EDGAR: ${secTried} liquid xStocks resolved to a common-stock CIK; ${equities.filter((t) => t.secCik).length} with operating revenue`);
+
   // Evidence for the issuer choice in checks.ts (Ondo Global Markets, Backpack Securities), cached in this snapshot.
   const ondo = await cg<Market[]>("cg/cat-ondo", "/coins/markets?vs_currency=usd&category=ondo-tokenized-assets&order=market_cap_desc&per_page=50&page=1");
   await cg<Market[]>("cg/cat-backpack", "/coins/markets?vs_currency=usd&category=backpack-securities-ecosystem&order=market_cap_desc&per_page=50&page=1");
@@ -283,7 +309,7 @@ async function main() {
   const json = JSON.stringify(dataset);
   writeFileSync(join(CACHE, "dataset.json"), json);
 
-  // 5. Manifest: hash of every raw response, so a run can be reproduced exactly.
+  // 6. Manifest: hash of every raw response, so a run can be reproduced exactly.
   const files: Record<string, string> = {};
   const walk = (dir: string) => {
     for (const f of readdirSync(dir)) {

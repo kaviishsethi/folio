@@ -1,7 +1,7 @@
 // Monthly backtest using only data known on each rebalance date.
 import { RULES } from "./rules.ts";
 import { at, firstDay, mean } from "./series.ts";
-import type { Dataset, TokenData } from "./types.ts";
+import type { BasketUniverse, Dataset, TokenData } from "./types.ts";
 import type { BasketDef } from "./baskets.ts";
 import { targetWeights, type Target } from "./weights.ts";
 
@@ -18,9 +18,8 @@ export function eligible(t: TokenData, d: number): boolean {
   return (mean(t.volume, d - 30, d) ?? 0) >= RULES.minVolume30d;
 }
 
-/** In a basket's universe: Solana app tokens only, or apps and tokenized stocks. */
-export const inUniverse = (t: TokenData, universe: "protocol" | "all" = "protocol"): boolean =>
-  universe === "all" || (t.assetClass ?? "protocol") === "protocol";
+/** In a basket's universe: Solana app tokens or tokenized stocks (never both). */
+export const inUniverse = (t: TokenData, universe: BasketUniverse = "protocol"): boolean => (t.assetClass ?? "protocol") === universe;
 
 export function monthStarts(ds: Dataset, fromIso: string): number[] {
   const start = Date.parse(ds.start + "T00:00:00Z");
@@ -48,7 +47,7 @@ export function basketPicker(ds: Dataset, b: BasketDef): Picker {
   };
 }
 
-export function equalWeightPicker(ds: Dataset, universe: "protocol" | "all" = "protocol"): Picker {
+export function equalWeightPicker(ds: Dataset, universe: BasketUniverse = "protocol"): Picker {
   return (d) => {
     const pool = ds.tokens.filter((t) => inUniverse(t, universe) && eligible(t, d));
     if (pool.length === 0) return null;
@@ -60,10 +59,9 @@ export function equalWeightPicker(ds: Dataset, universe: "protocol" | "all" = "p
   };
 }
 
-/** First month start on which the picker fills all N slots (and, if asked, a tokenized stock is eligible). */
-export function firstFullMonth(ds: Dataset, pick: Picker, months: number[], requireEquity = false): number | null {
+/** First month start on which the picker fills all N slots. */
+export function firstFullMonth(ds: Dataset, pick: Picker, months: number[]): number | null {
   for (const d of months) {
-    if (requireEquity && !ds.tokens.some((t) => t.assetClass === "equity" && eligible(t, d))) continue;
     const t = pick(d);
     if (t && t.holdings.length >= RULES.topN) return d;
   }

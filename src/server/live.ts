@@ -5,7 +5,7 @@ import lf from "../../data/live.json";
 import { BASKETS } from "@/engine/baskets";
 import type { StrategyGroup } from "@/engine/strategies";
 import { holdSol, simulate, type Picker } from "@/engine/backtest";
-import { DAY, type Dataset, type TokenData } from "@/engine/types";
+import { DAY, type BasketUniverse, type Dataset, type TokenData } from "@/engine/types";
 import type { BasketsFile, LiveFile, TokenMeta } from "@/data/schema";
 import { cgPool, dailyPrices } from "./coingecko";
 import { computeStrategies } from "./strategies";
@@ -20,7 +20,7 @@ export type BasketView = {
   id: string;
   kind: "fundamental" | "strategy";
   group?: StrategyGroup;
-  universe?: "protocol" | "all";
+  universe?: BasketUniverse;
   hasEquities?: boolean; // holds tokenized stocks (Reg S xStocks): drives eligibility + issuer-control disclosures
   cadence: string;
   source: string;
@@ -45,6 +45,7 @@ export type LiveState = {
   cost: number;
   universe: number;
   equityUniverse: number;
+  equitySecUniverse: number;
   snapshot: string;
 };
 
@@ -56,6 +57,7 @@ async function computeLive(): Promise<LiveState> {
   for (const m of live.months) {
     for (const b of Object.values(m.baskets)) for (const h of b.holdings) ids.add(h.id);
     for (const id of m.equalWeight) ids.add(id);
+    for (const id of m.equalWeightEquity ?? []) ids.add(id);
   }
   const days = Math.floor((Date.now() - since) / DAY) + 1;
   const rawCharts = new Map<string, [number, number][]>();
@@ -114,6 +116,11 @@ async function computeLive(): Promise<LiveState> {
     const n = m.equalWeight.length;
     return { holdings: m.equalWeight.map((id) => ({ id, weight: 1 / n, score: 1, receipt: "" })), sol: 0, eligible: n };
   });
+  const ewEquity = run((d) => {
+    const eq = monthFor(d)?.equalWeightEquity;
+    if (!eq || eq.length === 0) return null;
+    return { holdings: eq.map((id) => ({ id, weight: 1 / eq.length, score: 1, receipt: "" })), sol: 0, eligible: eq.length };
+  });
   const sol = holdSol(ds, 0, backtest.cost);
   const solNow = [...ds.sol].reverse().find((x) => x != null) ?? 0;
   if (!(solNow > 0)) throw new Error("CoinGecko SOL price unavailable; refusing to cache broken state");
@@ -126,6 +133,7 @@ async function computeLive(): Promise<LiveState> {
     const latest = [...live.months].reverse().find((m) => m.baskets[def.id]);
     if (!t || !latest) continue;
     const cur = latest.baskets[def.id];
+    const isEquity = def.universe === "equity";
     const nav = run((d) => {
       const m = monthFor(d)?.baskets[def.id];
       return m ? { holdings: m.holdings.map((h) => ({ ...h, score: 1 })), sol: m.sol, eligible: m.holdings.length } : null;
@@ -148,12 +156,13 @@ async function computeLive(): Promise<LiveState> {
         lastEw = ev;
       }
     });
+    const ewSeries = isEquity && ewEquity.length === nav.length ? ewEquity : ew;
     nav.forEach((v, i) => {
       series.push({
         t: since + i * DAY,
         v: v * lastV,
         sol: (sol[i] ?? 1) * lastSol,
-        ew: (ew[i] ?? 1) * lastEw,
+        ew: (ewSeries[i] ?? 1) * lastEw,
       });
     });
 
@@ -162,9 +171,9 @@ async function computeLive(): Promise<LiveState> {
       id: def.id,
       kind: "fundamental",
       universe: def.universe ?? "protocol",
-      hasEquities: def.universe === "all" || rows.some((r) => r.assetClass === "equity"),
+      hasEquities: isEquity,
       cadence: "Monthly",
-      source: def.universe === "all" ? "CoinGecko API" : "CoinGecko · DefiLlama",
+      source: isEquity ? "CoinGecko · SEC EDGAR" : def.id === "most-used" ? "CoinGecko API" : "CoinGecko · DefiLlama",
       name: def.name,
       subtitle: def.subtitle,
       sentence: def.sentence,
@@ -175,7 +184,7 @@ async function computeLive(): Promise<LiveState> {
       series,
       liveFrom: since,
       test: { ...t.stats, from: t.from, months: t.months.length },
-      live: nav.length > 1 ? { basket: ret(nav), sol: ret(sol), ew: ret(ew) } : null,
+      live: nav.length > 1 ? { basket: ret(nav), sol: ret(sol), ew: ret(ewSeries) } : null,
     });
   }
 
@@ -193,6 +202,7 @@ async function computeLive(): Promise<LiveState> {
     cost: backtest.cost,
     universe: backtest.universe,
     equityUniverse: backtest.equityUniverse ?? 0,
+    equitySecUniverse: backtest.equitySecUniverse ?? 0,
     snapshot: backtest.snapshot,
   };
 }

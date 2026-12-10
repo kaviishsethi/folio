@@ -6,6 +6,7 @@ import { DotCanvas } from "./DotCanvas";
 import { Sparkline } from "./LineChart";
 import { heroScene } from "@/lib/dots";
 import { pct } from "@/lib/format";
+import type { BasketUniverse } from "@/engine/types";
 import s from "./ExploreClient.module.css";
 
 export type ExploreBasket = {
@@ -14,6 +15,7 @@ export type ExploreBasket = {
   subtitle: string;
   kind: "fundamental" | "strategy";
   group: "signal" | "sector" | undefined;
+  universe?: BasketUniverse;
   days: number; // the window `ret`, `solRet` and `spark` cover
   ret: number | null;
   solRet: number | null;
@@ -25,10 +27,11 @@ type Filter = { label: string; test: (b: ExploreBasket) => boolean };
 // Themes cut across baskets, so they are explicit id lists rather than a field on the basket.
 const ids = (...list: string[]) => (b: ExploreBasket) => list.includes(b.id);
 const FUNDAMENTAL_FILTERS: Filter[] = [
-  { label: "Earnings", test: ids("money-makers", "fee-yield", "holder-yield") },
-  { label: "Growth", test: ids("rising-fast", "most-used") },
+  { label: "Solana apps", test: (b) => b.universe !== "equity" },
+  { label: "Tokenized stocks", test: (b) => b.universe === "equity" },
+  { label: "Earnings", test: ids("money-makers", "fee-yield", "holder-yield", "stock-money-makers", "stock-earnings") },
+  { label: "Growth", test: ids("rising-fast", "most-used", "stock-growth") },
   { label: "Size", test: ids("revenue-leaders", "fee-leaders") },
-  { label: "Stocks & Apps", test: ids("cross-market") },
 ];
 const STRATEGY_FILTERS: Filter[] = [
   { label: "Signals", test: (b) => b.group !== "sector" },
@@ -68,8 +71,8 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
           <div className="lbl">
             {count(fundamentals.length)} baskets · picked fresh on the 1st of every month
           </div>
-          <h1 className={s.title}>Baskets built from Solana apps and tokenized stocks.</h1>
-          <p className={s.lead}>Each one is a plain rule run on CoinGecko API and DefiLlama data. Pick one, invest in one tap, and it rebalances itself.</p>
+          <h1 className={s.title}>Baskets of Solana apps or tokenized stocks.</h1>
+          <p className={s.lead}>Each basket is one plain rule on CoinGecko API, DefiLlama, or SEC EDGAR data — never mixed. Pick one, invest in one tap, and it rebalances itself.</p>
           <div className={s.ctas}>
             {lead && (
               <Link href={`/b/${lead.id}`} className="btn ink">
@@ -103,10 +106,14 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
         sort="1Y return"
         note={
           <>
-            Backtests after swap costs over the last 12 months. The dotted line in each sparkline is where the year started. Cross-Market&apos;s
-            tokenized-stock history starts Oct 2025. {CG_API} and{" "}
+            Backtests after swap costs over the last 12 months. The dotted line in each sparkline is where the year started.
+            Tokenized-stock backtests start Oct 2025. {CG_API},{" "}
             <a href="https://defillama.com" target="_blank" rel="noreferrer">
               DefiLlama
+            </a>
+            , and{" "}
+            <a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noreferrer">
+              SEC EDGAR
             </a>
             .
           </>

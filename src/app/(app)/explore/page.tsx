@@ -15,6 +15,7 @@ export default async function Home() {
       subtitle: b.subtitle,
       kind: b.kind,
       group: b.group,
+      universe: b.universe,
       days,
       ret: retWindow(b.series, days, b.kind === "fundamental"),
       solRet: sol.length === b.series.length ? retWindow(sol, days, b.kind === "fundamental") : null,

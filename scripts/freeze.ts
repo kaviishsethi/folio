@@ -23,9 +23,13 @@ if (existing) {
       added++;
     }
   }
+  if (!existing.equalWeightEquity && bf.equalWeightEquity) {
+    existing.equalWeightEquity = bf.equalWeightEquity.ids;
+    added++;
+  }
   if (added > 0) {
     writeFileSync(path, JSON.stringify(live, null, 1) + "\n");
-    console.log(`added ${added} new basket(s) to frozen ${date}`);
+    console.log(`added ${added} new entr${added === 1 ? "y" : "ies"} to frozen ${date}`);
   } else {
     console.log(`${date} already frozen; nothing to do`);
   }
@@ -35,7 +39,10 @@ if (existing) {
     const m = b.months.find((x) => x.date === date);
     if (m) baskets[b.id] = { holdings: m.holdings, sol: m.sol, out: m.out };
   }
-  live.months.push({ date, frozenAt: now, baskets, equalWeight: bf.equalWeight.ids });
+  live.months.push({
+    date, frozenAt: now, baskets, equalWeight: bf.equalWeight.ids,
+    ...(bf.equalWeightEquity ? { equalWeightEquity: bf.equalWeightEquity.ids } : {}),
+  });
   writeFileSync(path, JSON.stringify(live, null, 1) + "\n");
   console.log(`froze ${date} for ${Object.keys(baskets).length} baskets (live since ${live.since})`);
 }
