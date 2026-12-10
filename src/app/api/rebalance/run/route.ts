@@ -7,7 +7,7 @@ import type { RebalanceRunResult } from "@/lib/rebalance-types";
 export async function POST(req: Request) {
   try {
     const { userId, wallet } = await verifyPrivyRequest(req);
-    if (!wallet) throw new HttpError(400, "No Solana embedded wallet on this account");
+    if (!wallet) throw new HttpError(400, "No Solana account found");
     const { basketId } = (await req.json().catch(() => ({}))) as { basketId?: unknown };
     if (basketId !== undefined && typeof basketId !== "string") throw new HttpError(400, "bad basketId");
     const mine = await listEnrollments((e) => e.userId === userId && (basketId ? e.basketId === basketId : e.enabled));

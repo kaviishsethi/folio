@@ -3,67 +3,67 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { Check, Copy, ExternalLink, KeyRound, LogOut, Search, Zap } from "lucide-react";
+import { Check, ChevronLeft, Copy, ExternalLink, KeyRound, LogOut, Search, Zap } from "lucide-react";
 import { toast } from "sonner";
-import { FolioMark } from "./Logo";
+import { DotCanvas } from "./DotCanvas";
 import { useFolioAuth, type FolioAuth } from "./Wallet";
 import { BRAND } from "@/lib/brand";
-import { shortAddr } from "@/lib/rebalance-plan";
-import autoCss from "./AutoRebalanceCard.module.css";
+import { ring } from "@/lib/dots";
+import { usd } from "@/lib/format";
+import { LAMPORTS, USDC_MINT, shortAddr, type WalletBalances } from "@/lib/rebalance-plan";
+import { balances } from "@/lib/swaps";
 
 const TABS = [
-  { href: "/", label: "Baskets", match: (p: string) => p === "/" || p.startsWith("/b/") },
+  { href: "/explore", label: "Explore", match: (p: string) => p.startsWith("/explore") || p.startsWith("/b/") },
+  { href: "/build", label: "Build", match: (p: string) => p.startsWith("/build") },
   { href: "/portfolio", label: "Portfolio", match: (p: string) => p.startsWith("/portfolio") },
 ] as const;
 
 export function TopBar() {
+  // usePathname has no prerender value on dynamic routes; the fallback renders the bar with no tab selected.
   return (
-    <header className="topbar">
+    <Suspense fallback={<Bar pathname={null} />}>
+      <ActiveBar />
+    </Suspense>
+  );
+}
+
+function ActiveBar() {
+  return <Bar pathname={usePathname()} />;
+}
+
+function Bar({ pathname }: { pathname: string | null }) {
+  const detail = pathname?.startsWith("/b/") ?? false;
+  return (
+    <header className="topbar" data-detail={detail ? "" : undefined}>
       <div className="topbar-in">
+        <Link href="/explore" className="topbar-back icon-btn" aria-label="Back to Explore">
+          <ChevronLeft size={20} strokeWidth={1.8} aria-hidden />
+        </Link>
         <Link href="/" className="topbar-brand" aria-label={`${BRAND.name} home`}>
-          <FolioMark size={26} />
+          <DotCanvas field={ring} className="dots topbar-mark" />
           <span className="topbar-wm">{BRAND.name}</span>
         </Link>
-        <span className="topbar-div" aria-hidden />
-        {/* usePathname has no prerender value on dynamic routes; the fallback shows the tabs unselected. */}
-        <Suspense fallback={<NavTabs pathname={null} />}>
-          <ActiveNav />
-        </Suspense>
+        <nav className="topbar-nav" aria-label="Primary">
+          {TABS.map((t) => {
+            const on = pathname != null && t.match(pathname);
+            return (
+              <Link key={t.href} href={t.href} className={on ? "nav-tab on" : "nav-tab"} aria-current={on ? "page" : undefined}>
+                {t.label}
+              </Link>
+            );
+          })}
+        </nav>
         <div className="topbar-right">
-          <SearchButton />
+          <button type="button" className="search-field" aria-label="Search baskets or tokens" onClick={() => window.dispatchEvent(new CustomEvent("folio:open-search"))}>
+            <span>Search baskets or tokens</span>
+            <kbd className="kbd">⌘K</kbd>
+            <Search size={18} strokeWidth={1.8} aria-hidden />
+          </button>
           <WalletButton />
         </div>
       </div>
     </header>
-  );
-}
-
-function ActiveNav() {
-  return <NavTabs pathname={usePathname()} />;
-}
-
-function NavTabs({ pathname }: { pathname: string | null }) {
-  return (
-    <nav className="topbar-nav" aria-label="Primary">
-      {TABS.map((t) => {
-        const on = pathname != null && t.match(pathname);
-        return (
-          <Link key={t.href} href={t.href} className={on ? "nav-tab on" : "nav-tab"} aria-current={on ? "page" : undefined}>
-            {t.label}
-            {on && <span className="nav-underline" aria-hidden />}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-}
-
-function SearchButton() {
-  return (
-    <button type="button" className="icon-btn search-btn" aria-label="Search baskets and tokens" onClick={() => window.dispatchEvent(new CustomEvent("folio:open-search"))}>
-      <Search size={16} strokeWidth={2} aria-hidden />
-      <kbd className="kbd">⌘K</kbd>
-    </button>
   );
 }
 
@@ -72,8 +72,8 @@ function WalletButton() {
   const auth = useFolioAuth();
   if (!auth.activeAddress) {
     return (
-      <button type="button" className="btn-connect" onClick={auth.login} disabled={connecting || !auth.ready}>
-        {connecting ? "Connecting…" : auth.privyConfigured ? "Sign in" : "Connect wallet"}
+      <button type="button" className="acct" onClick={auth.login} disabled={connecting || !auth.ready}>
+        <span>{connecting ? "Connecting…" : auth.privyConfigured ? "Sign in" : "Connect wallet"}</span>
       </button>
     );
   }
@@ -84,13 +84,25 @@ function WalletButton() {
 function ConnectedWallet({ addr, auth }: { addr: string; auth: FolioAuth }) {
   const embedded = auth.walletKind === "privy";
   const auto = embedded && !!auth.embeddedWallet?.delegated;
+  const label = auth.account?.label ?? (embedded ? "Account" : shortAddr(addr));
+  const sub = auth.account?.sub ?? shortAddr(addr);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [bal, setBal] = useState<WalletBalances | null>(null);
+  const [solUsd, setSolUsd] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    const ac = new AbortController();
+    balances(addr, ac.signal).then(setBal).catch(() => {});
+    fetch("/api/prices?ids=solana", { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((p: Record<string, number>) => {
+        if (typeof p.solana === "number") setSolUsd(p.solana);
+      })
+      .catch(() => {});
     const onDown = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -102,10 +114,16 @@ function ConnectedWallet({ addr, auth }: { addr: string; auth: FolioAuth }) {
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
+      ac.abort();
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, addr]);
+
+  const solAmt = bal ? bal.sol / LAMPORTS : null;
+  const usdcRaw = bal?.tokens[USDC_MINT];
+  const usdcAmt = bal ? (usdcRaw ? Number(usdcRaw.amount) / 10 ** usdcRaw.decimals : 0) : null;
+  const totalUsd = solAmt != null && usdcAmt != null && solUsd != null ? solAmt * solUsd + usdcAmt : null;
 
   const copy = async () => {
     try {
@@ -120,32 +138,43 @@ function ConnectedWallet({ addr, auth }: { addr: string; auth: FolioAuth }) {
 
   return (
     <div className="wallet" ref={root}>
-      <button
-        ref={trigger}
-        type="button"
-        className="wallet-pill"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="live-dot" aria-hidden />
-        <span className="mono">{shortAddr(addr)}</span>
+      <button ref={trigger} type="button" className="acct" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span>{label}</span>
         {auto && (
-          <span className={`badge cobalt ${autoCss.autoPill}`} title="Auto-rebalance signer active">
+          <span className="acct-auto" title="Auto-rebalance signer active">
             Auto
           </span>
         )}
       </button>
       {open && (
-        <div className="popover wallet-menu" role="menu" aria-label="Wallet">
+        <div className="popover wallet-menu" role="menu" aria-label="Account">
           <div className="wallet-menu-head">
-            <span className="lbl">{embedded ? "Embedded wallet" : "Wallet"}</span>
-            <span className="mono wallet-menu-addr">{shortAddr(addr)}</span>
+            <span className="lbl">Signed in as</span>
+            <span className="wallet-menu-addr">{sub}</span>
           </div>
-          <button type="button" role="menuitem" className="menu-item" onClick={copy}>
-            {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-            Copy address
-          </button>
+          <div className="wallet-menu-box">
+            <div className="wallet-menu-box-top">
+              <span className="lbl">SOL and USDC in wallet</span>
+              <span className="wallet-menu-usd">{totalUsd == null ? "…" : usd(totalUsd)}</span>
+            </div>
+            <button type="button" className="wallet-menu-copy" onClick={copy} title={addr}>
+              <span className="num">{shortAddr(addr)}</span>
+              <span className="wallet-menu-copy-ic">
+                {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+                {copied ? "Copied" : "Copy"}
+              </span>
+            </button>
+            <div className="wallet-menu-bals">
+              <div>
+                <span>SOL</span>
+                <b>{solAmt == null ? "…" : solAmt.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 4 })}</b>
+              </div>
+              <div>
+                <span>USDC</span>
+                <b>{usdcAmt == null ? "…" : usd(usdcAmt)}</b>
+              </div>
+            </div>
+          </div>
           <a role="menuitem" className="menu-item" href={`https://solscan.io/account/${addr}`} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>
             <ExternalLink size={15} aria-hidden />
             View on Solscan
@@ -174,7 +203,7 @@ function ConnectedWallet({ addr, auth }: { addr: string; auth: FolioAuth }) {
           <button
             type="button"
             role="menuitem"
-            className="menu-item danger"
+            className="menu-item"
             onClick={() => {
               setOpen(false);
               void auth.logout();

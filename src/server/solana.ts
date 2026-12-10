@@ -36,3 +36,32 @@ export async function fetchSolanaBalances(owner: string): Promise<SolanaBalances
     }
   return { sol: bal.value, tokens };
 }
+
+export async function getLatestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+  const res = await rpc<{ value: { blockhash: string; lastValidBlockHeight: number } }>("getLatestBlockhash", [
+    { commitment: "confirmed" },
+  ]);
+  return res.value;
+}
+
+/** Broadcasts a signed base64 Solana transaction and waits for confirmed commitment. */
+export async function sendAndConfirmSignedTx(signedBase64: string): Promise<string> {
+  const signature = await rpc<string>("sendTransaction", [
+    signedBase64,
+    { encoding: "base64", skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 3 },
+  ]);
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    const res = await rpc<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>("getSignatureStatuses", [
+      [signature],
+      { searchTransactionHistory: false },
+    ]);
+    const st = res.value[0];
+    if (st) {
+      if (st.err) throw new Error("Deposit transaction failed on-chain");
+      if (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized") return signature;
+    }
+    await new Promise((r) => setTimeout(r, 900));
+  }
+  throw new Error("Deposit sent, waiting for confirmation took too long");
+}

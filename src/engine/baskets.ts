@@ -66,4 +66,55 @@ export const BASKETS: BasketDef[] = [
       return { score: growth, receipt: `${signed(growth)} 90d · ${k} holders` };
     },
   },
+  {
+    id: "fee-yield",
+    name: "Fee Yield",
+    subtitle: "Highest protocol fees per dollar of market cap",
+    sentence: "Annualized 30-day total protocol fees (DefiLlama) divided by market cap.",
+    metric(t, d) {
+      if (!t.fees) return null;
+      const fees30 = sum(t.fees, d - 30, d, 1);
+      const mcap = at(t.mcap, d, 3);
+      if (!fees30 || fees30 <= 0 || !mcap) return null;
+      const perHundred = ((fees30 * 365) / 30 / mcap) * 100;
+      return { score: perHundred, receipt: `$${perHundred.toFixed(perHundred < 10 ? 1 : 0)}/yr fees per $100 · ${usd(fees30)} 30d` };
+    },
+  },
+  {
+    id: "holder-yield",
+    name: "Holder Yield",
+    subtitle: "Highest buyback & fee-share yield to holders",
+    sentence: "Annualized 30-day holders revenue (buybacks, burns, fee-share via DefiLlama) divided by market cap.",
+    metric(t, d) {
+      if (!t.holdersRevenue) return null;
+      const hr30 = sum(t.holdersRevenue, d - 30, d, 1);
+      const mcap = at(t.mcap, d, 3);
+      if (!hr30 || hr30 <= 0 || !mcap) return null;
+      const perHundred = ((hr30 * 365) / 30 / mcap) * 100;
+      return { score: perHundred, receipt: `$${perHundred.toFixed(perHundred < 10 ? 1 : 0)}/yr to holders per $100 · ${usd(hr30)} 30d` };
+    },
+  },
+  {
+    id: "revenue-leaders",
+    name: "Revenue Giants",
+    subtitle: "Largest Solana apps by 30-day revenue",
+    sentence: "Top Solana app tokens weighted by 30-day protocol revenue on DefiLlama.",
+    metric(t, d) {
+      const rev30 = sum(t.revenue, d - 30, d, 1);
+      if (!rev30 || rev30 <= 0) return null;
+      return { score: rev30, receipt: `${usd(rev30)} 30d rev · ${usd((rev30 * 365) / 30)}/yr run-rate` };
+    },
+  },
+  {
+    id: "fee-leaders",
+    name: "Fee Giants",
+    subtitle: "Highest user fee volume on Solana",
+    sentence: "Top Solana app tokens weighted by 30-day total user fees on DefiLlama.",
+    metric(t, d) {
+      if (!t.fees) return null;
+      const fees30 = sum(t.fees, d - 30, d, 1);
+      if (!fees30 || fees30 <= 0) return null;
+      return { score: fees30, receipt: `${usd(fees30)} 30d fees · ${usd((fees30 * 365) / 30)}/yr run-rate` };
+    },
+  },
 ];

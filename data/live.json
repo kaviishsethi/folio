@@ -122,6 +122,165 @@
        "receipt": "below the liquidity floor"
       }
      ]
+    },
+    "fee-yield": {
+     "holdings": [
+      {
+       "id": "sanctum-2",
+       "weight": 0.25,
+       "receipt": "$387/yr fees per $100 · $7.0M 30d"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.2447,
+       "receipt": "$218/yr fees per $100 · $17.9M 30d"
+      },
+      {
+       "id": "drift-protocol",
+       "weight": 0.1695,
+       "receipt": "$151/yr fees per $100 · $880k 30d"
+      },
+      {
+       "id": "pump-fun",
+       "weight": 0.1357,
+       "receipt": "$121/yr fees per $100 · $98.0M 30d"
+      },
+      {
+       "id": "ore",
+       "weight": 0.1138,
+       "receipt": "$101/yr fees per $100 · $3.3M 30d"
+      },
+      {
+       "id": "orca",
+       "weight": 0.0863,
+       "receipt": "$77/yr fees per $100 · $4.8M 30d"
+      }
+     ],
+     "sol": 0,
+     "out": [
+      {
+       "id": "collector-crypt",
+       "receipt": "$51/yr fees per $100 · $6.2M 30d · out of the top 6"
+      }
+     ]
+    },
+    "holder-yield": {
+     "holdings": [
+      {
+       "id": "ore",
+       "weight": 0.25,
+       "receipt": "$100/yr to holders per $100 · $3.3M 30d"
+      },
+      {
+       "id": "pump-fun",
+       "weight": 0.25,
+       "receipt": "$21/yr to holders per $100 · $16.7M 30d"
+      },
+      {
+       "id": "bonk",
+       "weight": 0.1685,
+       "receipt": "$7.4/yr to holders per $100 · $1.2M 30d"
+      },
+      {
+       "id": "jupiter-exchange-solana",
+       "weight": 0.1445,
+       "receipt": "$6.4/yr to holders per $100 · $4.3M 30d"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.1068,
+       "receipt": "$4.7/yr to holders per $100 · $387k 30d"
+      },
+      {
+       "id": "raydium",
+       "weight": 0.0803,
+       "receipt": "$3.5/yr to holders per $100 · $1.1M 30d"
+      }
+     ],
+     "sol": 0,
+     "out": [
+      {
+       "id": "orca",
+       "receipt": "$0.9/yr to holders per $100 · $58k 30d · out of the top 6"
+      }
+     ]
+    },
+    "revenue-leaders": {
+     "holdings": [
+      {
+       "id": "pump-fun",
+       "weight": 0.25,
+       "receipt": "$38.2M 30d rev · $465.0M/yr run-rate"
+      },
+      {
+       "id": "jupiter-exchange-solana",
+       "weight": 0.2364,
+       "receipt": "$6.2M 30d rev · $74.9M/yr run-rate"
+      },
+      {
+       "id": "collector-crypt",
+       "weight": 0.2363,
+       "receipt": "$6.2M 30d rev · $74.9M/yr run-rate"
+      },
+      {
+       "id": "ore",
+       "weight": 0.1271,
+       "receipt": "$3.3M 30d rev · $40.3M/yr run-rate"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.0837,
+       "receipt": "$2.2M 30d rev · $26.5M/yr run-rate"
+      },
+      {
+       "id": "raydium",
+       "weight": 0.0665,
+       "receipt": "$1.7M 30d rev · $21.1M/yr run-rate"
+      }
+     ],
+     "sol": 0,
+     "out": []
+    },
+    "fee-leaders": {
+     "holdings": [
+      {
+       "id": "pump-fun",
+       "weight": 0.25,
+       "receipt": "$98.0M 30d fees · $1.2B/yr run-rate"
+      },
+      {
+       "id": "jupiter-exchange-solana",
+       "weight": 0.25,
+       "receipt": "$21.2M 30d fees · $257.6M/yr run-rate"
+      },
+      {
+       "id": "meteora",
+       "weight": 0.2113,
+       "receipt": "$17.9M 30d fees · $217.7M/yr run-rate"
+      },
+      {
+       "id": "raydium",
+       "weight": 0.1255,
+       "receipt": "$10.6M 30d fees · $129.3M/yr run-rate"
+      },
+      {
+       "id": "sanctum-2",
+       "weight": 0.0828,
+       "receipt": "$7.0M 30d fees · $85.3M/yr run-rate"
+      },
+      {
+       "id": "jito-governance-token",
+       "weight": 0.0803,
+       "receipt": "$6.8M 30d fees · $82.8M/yr run-rate"
+      }
+     ],
+     "sol": 0,
+     "out": [
+      {
+       "id": "collector-crypt",
+       "receipt": "$6.2M 30d fees · $74.9M/yr run-rate · out of the top 6"
+      }
+     ]
     }
    },
    "equalWeight": [

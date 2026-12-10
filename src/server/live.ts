@@ -13,7 +13,7 @@ import { computeStrategies } from "./strategies";
 const backtest = bf as unknown as BasketsFile;
 const live = lf as unknown as LiveFile;
 
-export type Point = { t: number; v: number };
+export type Point = { t: number; v: number; sol?: number; ew?: number };
 export type Row = TokenMeta & { id: string; weight: number; receipt: string; price: number | null };
 
 export type BasketView = {
@@ -43,7 +43,6 @@ export type LiveState = {
   cost: number;
   universe: number;
   snapshot: string;
-  tests: Record<string, { t: number; basket: number; sol: number; ew: number }[]>;
 };
 
 const startOf = (iso: string) => Date.parse(iso + "T00:00:00Z");
@@ -119,7 +118,6 @@ async function computeLive(): Promise<LiveState> {
   const ret = (xs: number[]) => (xs.length ? xs[xs.length - 1] - 1 : 0);
 
   const baskets: BasketView[] = [];
-  const tests: LiveState["tests"] = {};
   for (const def of BASKETS) {
     const t = backtest.baskets.find((b) => b.id === def.id);
     const latest = [...live.months].reverse().find((m) => m.baskets[def.id]);
@@ -130,23 +128,32 @@ async function computeLive(): Promise<LiveState> {
       return m ? { holdings: m.holdings.map((h) => ({ ...h, score: 1 })), sol: m.sol, eligible: m.holdings.length } : null;
     });
 
-    // Chart: backtest up to the day before launch, then the live record chained on.
+    // Chart: backtest up to the day before launch, then the live record chained on (with SOL & equal-weight benchmarks).
     const from = startOf(t.from);
     const series: Point[] = [];
-    let last = 1;
+    let lastV = 1;
+    let lastSol = 1;
+    let lastEw = 1;
     t.nav.forEach((v, i) => {
       const ts = from + i * DAY;
       if (ts < since) {
-        series.push({ t: ts, v });
-        last = v;
+        const sv = t.sol[i];
+        const ev = t.ew[i];
+        series.push({ t: ts, v, sol: sv, ew: ev });
+        lastV = v;
+        lastSol = sv;
+        lastEw = ev;
       }
     });
-    nav.forEach((v, i) => series.push({ t: since + i * DAY, v: v * last }));
+    nav.forEach((v, i) => {
+      series.push({
+        t: since + i * DAY,
+        v: v * lastV,
+        sol: (sol[i] ?? 1) * lastSol,
+        ew: (ew[i] ?? 1) * lastEw,
+      });
+    });
 
-    // Weekly points (plus the last day) keep the proof chart readable and the page light.
-    tests[def.id] = t.nav
-      .map((v, i) => ({ t: from + i * DAY, basket: v, sol: t.sol[i], ew: t.ew[i] }))
-      .filter((_, i, a) => i % 7 === 0 || i === a.length - 1);
     baskets.push({
       id: def.id,
       kind: "fundamental",
@@ -180,7 +187,6 @@ async function computeLive(): Promise<LiveState> {
     cost: backtest.cost,
     universe: backtest.universe,
     snapshot: backtest.snapshot,
-    tests,
   };
 }
 

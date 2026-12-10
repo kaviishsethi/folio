@@ -1,0 +1,69 @@
+/* Line chart, sparkline and the growth-of-$100 block around them. */
+
+.chart { position: relative; width: 100%; height: 320px; touch-action: pan-y; }
+.chart svg { display: block; overflow: visible; }
+.grid { stroke: var(--line); }
+.base { stroke: var(--ink); stroke-dasharray: 2 4; opacity: 0.45; }
+.tick { font: 500 11px var(--font-mono); fill: var(--ink-2); }
+.area { fill: var(--pop); opacity: 0.06; }
+.a { fill: none; stroke: var(--pop); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.b { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
+.end { fill: var(--pop); stroke: var(--ground); stroke-width: 2; }
+.bdot { fill: var(--ink-3); stroke: var(--ground); stroke-width: 2; }
+.hair { stroke: var(--ink); opacity: 0.25; }
+.hit { fill: transparent; cursor: crosshair; }
+.tip {
+  position: absolute; top: 0; display: grid; gap: 2px; padding: 8px 10px; pointer-events: none;
+  border-radius: var(--radius-control); background: var(--ink); color: var(--ground);
+  font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
+}
+.tip span { opacity: 0.65; }
+.tip b { font-weight: 600; }
+.tip em { font-style: normal; opacity: 0.8; }
+
+.spark { display: block; width: 180px; height: 40px; }
+.sline { fill: none; stroke: var(--pop); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.sbase { stroke: var(--ink-3); stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+
+/* Growth of $100: figure and range chips, chart, legend. */
+.growth { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "fig chips" "plot plot" "legend legend"; align-items: end; gap: 0 24px; }
+.fig { grid-area: fig; min-width: 0; }
+.chips { grid-area: chips; }
+.plot { grid-area: plot; margin-top: 24px; min-width: 0; }
+.legend { grid-area: legend; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; font-size: 13px; line-height: 18px; }
+.legend > span { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { display: block; width: 20px; flex: none; }
+.swA { height: 2px; background: var(--pop); }
+.swB { border-top: 2px dashed var(--ink-3); }
+.swBase { border-top: 1px dotted var(--ink); }
+.note { margin-left: auto; color: var(--ink-2); }
+
+.figLbl { font-size: 13px; line-height: 18px; color: var(--ink-2); }
+.figVal { margin-top: 6px; font-size: 56px; line-height: 60px; font-weight: 600; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.figSub { margin-top: 6px; font-size: 15px; line-height: 22px; font-variant-numeric: tabular-nums; }
+.figSub b { font-weight: 600; }
+.figSub span { color: var(--ink-2); }
+.short { display: none; }
+.empty { display: grid; place-items: center; height: 200px; border-radius: var(--radius-card); background: var(--fill); color: var(--ink-2); font-size: 14px; }
+
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 24px; margin-top: 24px; border-top: 1px solid var(--line); }
+.stats div { padding-top: 14px; }
+.stats dt { font-size: 13px; line-height: 18px; color: var(--ink-2); }
+.stats dd { margin-top: 4px; font-size: 20px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .chart { height: 200px; }
+  .tick { font-size: 10px; }
+  .growth { grid-template-areas: "fig fig" "plot plot" "legend chips"; align-items: center; }
+  .plot { margin-top: 14px; }
+  .legend { margin-top: 10px; gap: 14px; }
+  .legend i { width: 16px; }
+  .legend .opt { display: none; }
+  .chips { margin-top: 10px; }
+  .figLbl { margin-top: 0; }
+  .figVal { margin-top: 2px; font-size: 44px; line-height: 48px; }
+  .figSub { margin-top: 0; font-size: 14px; line-height: 20px; }
+  .long { display: none; }
+  .short { display: inline; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+}

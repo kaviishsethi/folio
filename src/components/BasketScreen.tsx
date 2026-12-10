@@ -1,16 +1,20 @@
 "use client";
-import Image from "next/image";
 import Link from "next/link";
-import { ArrowLeft, ArrowUpRight, Check } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Check, Copy, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { RULES } from "@/engine/rules";
 import type { BasketView } from "@/server/live";
 import type { TokenMeta } from "@/data/schema";
 import { BasketChart } from "./BasketChart";
+import { Cover } from "./Cover";
+import { DotCanvas } from "./DotCanvas";
 import { TokenAvatar } from "./TokenAvatar";
-import { useEnsureWallet, useFolioAuth, type Signer } from "./Wallet";
+import { useEnsureWallet, useFolioAuth, type InstalledWallet, type Signer } from "./Wallet";
 import { AutoRebalanceCard, syncAutoPosition, useRebalanceStatus, type AutoPosition } from "./AutoRebalanceCard";
-import { pct, usd, weightPct, monthName, shortDate } from "@/lib/format";
+import { enrollAutoRebalance, notifyRebalanceChanged } from "@/lib/auto-rebalance-client";
+import { picksScene } from "@/lib/dots";
+import { pct, usd, monthName, monthYear, shortDate } from "@/lib/format";
 import { addRaw, subRaw, useLastWallet, usePositions, type Position } from "@/lib/positions";
 import {
   LAMPORTS,
@@ -20,15 +24,21 @@ import {
   TX_LAMPORTS,
   USDC_MINT,
   buildMintIndex,
+  defaultDriftPct,
+  defaultInterval,
+  errText,
   planRebalance,
+  retWindow,
   valueHoldings,
   type HeldLine,
 } from "@/lib/rebalance-plan";
+import type { RebalanceInterval } from "@/lib/rebalance-types";
 import { balances, order, runLegs, type Balances, type Leg, type LegResult } from "@/lib/swaps";
 import s from "./BasketDetail.module.css";
 
 type Meta = Record<string, TokenMeta>;
-type Props = { view: BasketView; solPrice: number; meta: Meta };
+type MethodMeta = { cost: number; universe: number; snapshot: string };
+type Props = { view: BasketView; solPrice: number; meta: Meta; method: MethodMeta };
 type LegState = "idle" | "signing" | "sending" | LegResult;
 type Run = {
   kind: "buy" | "update" | "sell";
@@ -41,19 +51,24 @@ type Run = {
   release?: { mint: string; raw: bigint; usd: number };
 };
 
-const AMOUNTS = [25, 50, 100, 250, 500];
-const ALLOC_COLORS = ["#2355FF", "#0B0D12", "#1E7B52", "#6366F1", "#0EA5E9", "#64748B", "#CBD5E1"];
-
-/** $1.42, $0.0042, $0.00001234: enough significant digits for sub-cent tokens. */
-const price = (p: number | null | undefined) => {
-  if (p == null || !isFinite(p) || p <= 0) return "—";
-  if (p >= 1) return usd(p);
-  const digits = Math.min(10, Math.max(2, 1 - Math.floor(Math.log10(p)) + 1));
-  return `$${p.toFixed(digits)}`;
+type PendingFund = {
+  signer: Signer;
+  pay: "SOL" | "USDC";
+  amount: number;
+  needSol: bigint;
+  needUsdc: bigint;
+  targetSol: bigint;
+  targetUsdc: bigint;
+  busyWallet: string | null;
+  status: "pick" | "signing" | "confirming" | "waiting";
+  manual: boolean;
+  error: string | null;
 };
 
-export function BasketScreen({ view, solPrice, meta }: Props) {
-  const { activeAddress, embeddedWallet, getAccessToken } = useFolioAuth();
+const AMOUNTS = [50, 100, 500];
+
+export function BasketScreen({ view, solPrice, meta, method }: Props) {
+  const { activeAddress, walletKind, signerConfigured, installedWallets, enableAutoSigner, depositFromWallet, getAccessToken } = useFolioAuth();
   const results = useRef<Record<string, LegResult>>({});
   const ensure = useEnsureWallet();
   const stored = useLastWallet();
@@ -62,10 +77,13 @@ export function BasketScreen({ view, solPrice, meta }: Props) {
   const pos = book[view.id];
 
   const [pay, setPay] = useState<"SOL" | "USDC">("SOL");
-  const [amount, setAmount] = useState(50);
-  const [draft, setDraft] = useState("50");
+  const [amount, setAmount] = useState(100);
+  const [draft, setDraft] = useState("100");
   const [mode, setMode] = useState<"invest" | "sell">("invest");
   const [run, setRun] = useState<Run | null>(null);
+  const [pendingFund, setPendingFund] = useState<PendingFund | null>(null);
+  const [autoArmed, setAutoArmed] = useState(true);
+  const [autoInterval, setAutoInterval] = useState<RebalanceInterval>(() => defaultInterval(view.kind));
   const [error, setError] = useState<string | null>(null);
   const [balState, setBalState] = useState<{ owner: string; data: Balances } | null>(null);
   const bal = balState && wallet && balState.owner === wallet ? balState.data : null;
@@ -156,7 +174,8 @@ export function BasketScreen({ view, solPrice, meta }: Props) {
   const onLeg = (key: string, r: LegState) => setRun((cur) => (cur ? { ...cur, state: { ...cur.state, [key]: r } } : cur));
 
   /** Run all legs of `r`, or only the leg `only` (a retry). */
-  const execute = async (r: Run, { owner, signAll }: Signer, only?: string) => {
+  const execute = async (r: Run, signer: Signer, only?: string) => {
+    const { owner, signAll, isPrivy } = signer;
     if (!signAll) {
       setError("Wallet doesn't support batch signing. Use Phantom, Solflare, or Backpack.");
       toast.error("Wallet can't batch-sign");
@@ -177,6 +196,7 @@ export function BasketScreen({ view, solPrice, meta }: Props) {
     // Book what actually landed under signer.owner (never a stale closed-over wallet).
     const anyLanded = Object.values(landed).some((res) => res.ok);
     const shouldBook = anyLanded || (!only && !!r.release);
+    let autoStarted = false;
     if (shouldBook) {
       update(
         view.id,
@@ -224,20 +244,121 @@ export function BasketScreen({ view, solPrice, meta }: Props) {
         owner,
       );
       refresh();
-      // Keep the server rebalancer on the same holdings (best-effort, never blocks the UI).
-      if (autoEnrolled && owner === embeddedWallet?.address) void syncAutoPosition(getAccessToken, view.id, toAuto(booked));
+      // Keep the server rebalancer synced, or start auto-rebalance right after a buy when armed.
+      if (isPrivy) {
+        const autoPos = toAuto(booked);
+        if (autoEnrolled) {
+          void syncAutoPosition(getAccessToken, view.id, autoPos);
+        } else if (r.kind === "buy" && anyLanded && autoArmed && signerConfigured && autoPos) {
+          try {
+            if (await enableAutoSigner()) {
+              const token = await getAccessToken();
+              if (token) {
+                await enrollAutoRebalance(token, {
+                  basketId: view.id,
+                  enabled: true,
+                  interval: autoInterval,
+                  driftThresholdPct: defaultDriftPct(view.kind),
+                  ...autoPos,
+                });
+                notifyRebalanceChanged();
+                autoStarted = true;
+              }
+            }
+          } catch {
+            // Non-blocking: user still owns their basket and can toggle Auto-rebalance anytime.
+          }
+        }
+      }
     }
 
     const okUsd = r.legs.reduce((a, l) => a + (results.current[l.key]?.ok ? l.usd : 0), 0);
     const failed = r.legs.filter((l) => results.current[l.key] && !results.current[l.key].ok).length;
     const verb = r.kind === "buy" ? "Invested" : r.kind === "sell" ? "Sold" : "Rebalanced";
     if (r.legs.length === 0) return;
-    if (failed === 0) toast.success(`${verb} ${usd(okUsd)} · ${view.name}`, { description: `${r.legs.length} swap${r.legs.length === 1 ? "" : "s"} landed` });
-    else if (okUsd > 0) toast.error(`${failed} of ${r.legs.length} swaps failed`, { description: `${usd(okUsd)} landed. Retry below.` });
-    else toast.error("Swaps failed", { description: "Retry or try again later." });
+    if (failed === 0) {
+      const desc = `${r.legs.length} swap${r.legs.length === 1 ? "" : "s"} landed${autoStarted ? " · Auto-rebalance active" : ""}`;
+      toast.success(`${verb} ${usd(okUsd)} · ${view.name}`, { description: desc });
+    } else if (okUsd > 0) {
+      toast.error(`${failed} of ${r.legs.length} swaps failed`, {
+        description: `${usd(okUsd)} landed.${autoStarted ? " Auto-rebalance active." : " Retry below."}`,
+      });
+    } else {
+      toast.error("Swaps failed", { description: "Retry or try again later." });
+    }
   };
 
   const effectiveSolPrice = prices.solana ?? solPrice;
+
+  const startBuy = useCallback(
+    async (signer: Signer, buyAmount: number, buyPay: "SOL" | "USDC") => {
+      const inputMint = buyPay === "SOL" ? SOL_MINT : USDC_MINT;
+      const unit = buyPay === "SOL" ? LAMPORTS / effectiveSolPrice : 1e6;
+      const needed = Math.round(buyAmount * unit);
+      const includeSolLeg = buyPay === "USDC" && view.sol > 0.005;
+      const legs: Run["legs"] = view.rows.map((r) => ({
+        key: r.mint,
+        inputMint,
+        outputMint: r.mint,
+        amount: String(Math.floor(needed * r.weight)),
+        label: r.symbol,
+        usd: buyAmount * r.weight,
+      }));
+      if (includeSolLeg) {
+        legs.push({ key: SOL_MINT, inputMint, outputMint: SOL_MINT, amount: String(Math.floor(needed * view.sol)), label: "SOL", usd: buyAmount * view.sol });
+      }
+      const keepSol = buyPay === "SOL" && view.sol > 0.005 ? { raw: BigInt(Math.floor(needed * view.sol)), usd: buyAmount * view.sol } : undefined;
+      await execute({ kind: "buy", legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: buyAmount, keepSol }, signer);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveSolPrice, view, autoArmed, autoInterval, autoEnrolled, signerConfigured],
+  );
+
+  const hasEnough = (b: Balances, targetSol: bigint, targetUsdc: bigint) =>
+    BigInt(b.sol) >= targetSol && BigInt(b.tokens[USDC_MINT]?.amount ?? "0") >= targetUsdc;
+
+  const triggerWalletDeposit = async (fund: PendingFund, walletName: string) => {
+    setPendingFund({ ...fund, busyWallet: walletName, status: "signing", manual: false, error: null });
+    try {
+      await depositFromWallet(walletName, { solLamports: fund.needSol, usdcRaw: fund.needUsdc });
+      setPendingFund((cur) => (cur ? { ...cur, status: "confirming" } : null));
+      // Wait briefly for the balance RPC to reflect the confirmed deposit before quoting Jupiter.
+      for (let i = 0; i < 8; i++) {
+        const fresh = await balances(fund.signer.owner).catch(() => null);
+        if (fresh) {
+          setBalState({ owner: fund.signer.owner, data: fresh });
+          if (hasEnough(fresh, fund.targetSol, fund.targetUsdc)) break;
+        }
+        await new Promise((r) => setTimeout(r, 900));
+      }
+      setPendingFund(null);
+      await startBuy(fund.signer, fund.amount, fund.pay);
+    } catch (e) {
+      setPendingFund((cur) => (cur ? { ...cur, busyWallet: null, status: "pick", error: errText(e) } : null));
+    }
+  };
+
+  // Auto-continue once a manual deposit lands in the account.
+  const waitingFund = pendingFund && (pendingFund.manual || pendingFund.status === "waiting") ? pendingFund : null;
+  useEffect(() => {
+    if (!waitingFund) return;
+    let cancelled = false;
+    const poll = async () => {
+      const fresh = await balances(waitingFund.signer.owner).catch(() => null);
+      if (cancelled || !fresh) return;
+      setBalState({ owner: waitingFund.signer.owner, data: fresh });
+      if (hasEnough(fresh, waitingFund.targetSol, waitingFund.targetUsdc)) {
+        cancelled = true;
+        setPendingFund(null);
+        void startBuy(waitingFund.signer, waitingFund.amount, waitingFund.pay);
+      }
+    };
+    const id = setInterval(() => void poll(), 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [waitingFund, startBuy]);
 
   const buy = async () => {
     setError(null);
@@ -249,38 +370,55 @@ export function BasketScreen({ view, solPrice, meta }: Props) {
     if (!signer) return;
     const b = await balances(signer.owner).catch(() => null);
     if (b) setBalState({ owner: signer.owner, data: b });
-    const inputMint = pay === "SOL" ? SOL_MINT : USDC_MINT;
     const unit = pay === "SOL" ? LAMPORTS / effectiveSolPrice : 1e6; // raw units per $1
-    const needed = Math.round(amount * unit);
+    const needed = BigInt(Math.round(amount * unit));
     const includeSolLeg = pay === "USDC" && view.sol > 0.005;
     const totalLegs = view.rows.length + (includeSolLeg ? 1 : 0);
     if (b) {
       const missingAtas = view.rows.filter((r) => !b.tokens[r.mint]).length;
-      const minSolLamports = Math.max(SOL_RESERVE_LAMPORTS, missingAtas * NEW_ACCOUNT_LAMPORTS + totalLegs * TX_LAMPORTS + 1_000_000);
-      if (b.sol < minSolLamports) {
-        setError(`Need at least ${(minSolLamports / LAMPORTS).toFixed(3)} SOL for network fees.`);
-        return;
-      }
-      const have = pay === "SOL" ? b.sol - minSolLamports : Number(b.tokens[USDC_MINT]?.amount ?? 0);
-      if (have < needed) {
-        const haveUsd = Math.max(0, have / unit);
-        setError(`Only ${usd(haveUsd)} ${pay} available. Lower the amount or add ${pay}.`);
+      const minSolLamports = BigInt(Math.max(SOL_RESERVE_LAMPORTS, missingAtas * NEW_ACCOUNT_LAMPORTS + totalLegs * TX_LAMPORTS + 1_000_000));
+      const haveSol = BigInt(b.sol);
+      const haveUsdc = BigInt(b.tokens[USDC_MINT]?.amount ?? "0");
+      const targetSol = pay === "SOL" ? needed + minSolLamports : minSolLamports;
+      const targetUsdc = pay === "USDC" ? needed : 0n;
+      const shortSol = haveSol < targetSol ? targetSol - haveSol : 0n;
+      const shortUsdc = haveUsdc < targetUsdc ? targetUsdc - haveUsdc : 0n;
+
+      if (shortSol > 0n || shortUsdc > 0n) {
+        if (signer.isPrivy) {
+          // Small buffer so a tiny price move during confirmation never leaves the buy short.
+          const solCushion = shortSol > 0n ? (shortSol / 50n > 2_000_000n ? shortSol / 50n : 2_000_000n) : 0n;
+          const needSol = shortSol + solCushion;
+          const needUsdc = shortUsdc;
+          const fund: PendingFund = {
+            signer,
+            pay,
+            amount,
+            needSol,
+            needUsdc,
+            targetSol,
+            targetUsdc,
+            busyWallet: null,
+            status: installedWallets.length === 0 ? "waiting" : "pick",
+            manual: installedWallets.length === 0,
+            error: null,
+          };
+          setPendingFund(fund);
+          if (installedWallets.length === 1) {
+            void triggerWalletDeposit(fund, installedWallets[0].name);
+          }
+          return;
+        }
+        if (haveSol < minSolLamports) {
+          setError(`Need at least ${(Number(minSolLamports) / LAMPORTS).toFixed(3)} SOL for network fees.`);
+          return;
+        }
+        const have = pay === "SOL" ? Number(haveSol - minSolLamports) : Number(haveUsdc);
+        setError(`Only ${usd(Math.max(0, have / unit))} ${pay} available. Lower the amount or add ${pay}.`);
         return;
       }
     }
-    const legs: Run["legs"] = view.rows.map((r) => ({
-      key: r.mint,
-      inputMint,
-      outputMint: r.mint,
-      amount: String(Math.floor(needed * r.weight)),
-      label: r.symbol,
-      usd: amount * r.weight,
-    }));
-    if (includeSolLeg) {
-      legs.push({ key: SOL_MINT, inputMint, outputMint: SOL_MINT, amount: String(Math.floor(needed * view.sol)), label: "SOL", usd: amount * view.sol });
-    }
-    const keepSol = pay === "SOL" && view.sol > 0.005 ? { raw: BigInt(Math.floor(needed * view.sol)), usd: amount * view.sol } : undefined;
-    await execute({ kind: "buy", legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: amount, keepSol }, signer);
+    await startBuy(signer, amount, pay);
   };
 
   const applyUpdate = async () => {
@@ -352,294 +490,398 @@ export function BasketScreen({ view, solPrice, meta }: Props) {
   const networkFee = ((view.rows.length * TX_LAMPORTS + newAccounts * NEW_ACCOUNT_LAMPORTS) / LAMPORTS) * effectiveSolPrice;
   const firstBuy = Object.keys(book).length === 0;
 
-  const category = view.kind === "fundamental" ? "Fundamentals" : view.group === "sector" ? "Sector" : "Live Signal";
-  const cadence = view.kind === "fundamental" ? "Monthly" : view.cadence;
-  const alloc = [...view.rows.map((r) => ({ key: r.mint, symbol: r.symbol, weight: r.weight })), ...(view.sol > 0.005 ? [{ key: "sol", symbol: "SOL", weight: view.sol }] : [])];
+  const fundamental = view.kind === "fundamental";
+  const category = fundamental ? "Fundamentals" : view.group === "sector" ? "Sector" : "Live signal";
+  const tokenCount = `${view.rows.length} token${view.rows.length === 1 ? "" : "s"}`;
+  const cadence = fundamental ? "rebalanced on the 1st" : "re-picked every 15 minutes";
+  const nextPick = fundamental ? nextMonthStart(view.month) : null;
   const showUpdate = owned && !!updatePlan && !later && updatePlan.changes.length > 0 && !run;
+  const stats = fundamental ? fundamentalStats(view, RULES.topN) : strategyStats(view);
+
+  // Phones: Invest stays pinned to the bottom until the invest card itself is on screen.
+  const tradeRef = useRef<HTMLElement>(null);
+  const [tradeVisible, setTradeVisible] = useState(false);
+  useEffect(() => {
+    const el = tradeRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setTradeVisible(e.isIntersecting), { rootMargin: "0px 0px -80px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const goToTrade = () => {
+    tradeRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    document.getElementById("amt")?.focus({ preventScroll: true });
+  };
 
   return (
     <div className={`wrap ${s.page}`}>
-      <Link href="/" className={s.back}>
-        <ArrowLeft size={15} strokeWidth={2} aria-hidden /> Baskets
-      </Link>
-
-      <header className={s.head}>
-        <Image className={s.thumb} src={`/covers/${view.id}.jpg`} alt="" width={76} height={48} sizes="76px" priority />
-        <div className={s.headText}>
-          <h1 className={s.title}>{view.name}</h1>
-          <div className={s.badges}>
-            <span className="badge outline">{category}</span>
-            <span className="badge">
-              <i className={s.dot} style={{ background: view.kind === "fundamental" ? "var(--pos)" : "var(--cobalt)" }} aria-hidden />
-              {cadence}
-            </span>
-          </div>
-          <p className={s.subtitle}>{view.subtitle}</p>
-        </div>
-      </header>
-
-      <div className={s.grid}>
-        <div className={s.chartArea}>
-          <BasketChart series={view.series} liveFrom={view.liveFrom} isLiveStrategy={view.kind === "strategy"} />
-        </div>
-
-        <aside className={s.tradeArea} aria-label="Trade">
-          <div className={s.tradeStack}>
-            <div className={`card ${s.trade}`}>
-              {run ? (
-                <Running run={run} onRetry={retry} onDone={() => setRun(null)} />
-              ) : (
-                <>
-                  {owned && (
-                    <>
-                      <div className={s.position}>
-                        <span className="lbl">Your position</span>
-                        <span className={s.posValue}>{usd(value)}</span>
-                        {pos && pos.invested > 0 && (
-                          <span className={`mono small ${value >= pos.invested ? "up" : "dn"}`}>
-                            {value - pos.invested >= 0 ? "+" : "−"}
-                            {usd(Math.abs(value - pos.invested))} · {pct(value / pos.invested - 1)}
-                          </span>
-                        )}
-                      </div>
-                      <div className={`seg ${s.full}`} role="tablist" aria-label="Trade mode">
-                        {(["invest", "sell"] as const).map((m) => (
-                          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
-                            {m === "invest" ? "Invest" : "Sell"}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-
-                  {owned && mode === "sell" ? (
-                    <SellPanel lines={lines} onSell={sell} />
-                  ) : (
-                    <>
-                      <div className={s.row}>
-                        <span className="lbl">Pay</span>
-                        <div className="seg" role="radiogroup" aria-label="Pay with">
-                          {(["SOL", "USDC"] as const).map((c) => (
-                            <button key={c} role="radio" aria-checked={pay === c} className={pay === c ? "on" : ""} onClick={() => { setPay(c); setError(null); }}>
-                              {c}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="trade-amount" htmlFor="amt">
-                          <span className={s.dollar}>$</span>
-                          <input
-                            id="amt"
-                            inputMode="decimal"
-                            autoComplete="off"
-                            value={draft}
-                            onChange={(e) => {
-                              const t = e.target.value.replace(/[^0-9.]/g, "");
-                              setDraft(t);
-                              const n = parseFloat(t);
-                              if (isFinite(n) && n >= 1) setAmount(Math.floor(n * 100) / 100);
-                              setError(null);
-                            }}
-                            onBlur={() => setAmt(parseFloat(draft) || 1)}
-                            aria-label="Amount in US dollars"
-                          />
-                          {availUsd != null && (
-                            <button type="button" className={s.max} onClick={() => setAmt(availUsd)} disabled={availUsd < 1}>
-                              Max
-                            </button>
-                          )}
-                        </label>
-                        {availNative && (
-                          <div className={`mono small muted ${s.avail}`}>
-                            Available {availNative}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className={s.chips} role="radiogroup" aria-label="Quick amount">
-                        {AMOUNTS.map((a) => (
-                          <button key={a} role="radio" aria-checked={amount === a} className={amount === a ? s.on : ""} onClick={() => setAmt(a)}>
-                            ${a}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className={s.breakdown}>
-                        <span className="lbl">Allocation</span>
-                        <ul>
-                          {view.rows.map((r) => (
-                            <li key={r.mint}>
-                              <TokenAvatar src={r.image} symbol={r.symbol} name={r.name} size={18} />
-                              <span>{r.symbol}</span>
-                              <span className="muted">{weightPct(r.weight)}</span>
-                              <span className={s.bdV}>{usd(amount * r.weight)}</span>
-                            </li>
-                          ))}
-                          {view.sol > 0.005 && (
-                            <li>
-                              <span className={s.bdSpacer} />
-                              <span>{pay === "SOL" ? "Stays in SOL" : "SOL (overflow)"}</span>
-                              <span className="muted">{weightPct(view.sol)}</span>
-                              <span className={s.bdV}>{usd(amount * view.sol)}</span>
-                            </li>
-                          )}
-                        </ul>
-                      </div>
-
-                      <div className={s.fees}>
-                        <div className="trade-row"><span>Network fee</span><span>~{usd(networkFee)}</span></div>
-                        <div className="trade-row"><span>Fee</span><span>0%</span></div>
-                        <div className="trade-row"><span>Route</span><span>Jupiter Ultra</span></div>
-                      </div>
-
-                      <button className="btn ink lg wide" onClick={buy}>
-                        {activeAddress ? `Invest ${usd(amount)}` : "Connect & invest"}
-                      </button>
-                      {error && <div className={s.alert} role="alert">{error}</div>}
-                      <p className="trade-fine">
-                        Non-custodial swaps via Jupiter Ultra.
-                        {firstBuy && " Crypto is volatile—only invest what you can afford to lose."}
-                      </p>
-                    </>
-                  )}
-                </>
-              )}
+      <section className={s.top}>
+        <div className={s.lead}>
+          <header className={s.head}>
+            <Cover id={view.id} kind={view.kind} width={144} className={s.cover} eager />
+            <div className={s.headText}>
+              <div className={`lbl ${s.crumb}`}>
+                <Link href="/explore">Explore</Link> / {category} · {tokenCount} · {cadence}
+              </div>
+              <div className={`lbl ${s.crumbShort}`}>
+                {tokenCount} · {cadence}
+              </div>
+              <h1 className={s.title}>{view.name}</h1>
             </div>
-            <AutoRebalanceCard basketId={view.id} kind={view.kind} position={owned ? toAuto(pos) : null} />
+          </header>
+          <p className={s.desc}>
+            {view.subtitle}. Holds the top {RULES.topN}, weighted by score, none above {RULES.cap * 100}%.
+          </p>
+          <div className={s.growth}>
+            <BasketChart series={view.series} name={view.name} liveFrom={view.liveFrom} isLiveStrategy={!fundamental} />
           </div>
-        </aside>
+        </div>
 
-        <div className={s.mainArea}>
+        <aside className={s.aside} aria-label="Trade" ref={tradeRef}>
           {showUpdate && updatePlan && (
-            <section className={`card ${s.update}`} aria-label={view.kind === "strategy" ? "Live rebalance" : "Monthly update"}>
+            <section className={`card ${s.update}`} aria-label={fundamental ? "Monthly update" : "Live rebalance"}>
               <div className={s.updateHead}>
-                <b>{view.kind === "strategy" ? "Rebalance ready" : `${monthName(view.month)} rebalance`}</b>
-                <span className="mono small dim">{shortDate(view.month)}</span>
+                <b>{fundamental ? `${monthName(view.month)} rebalance` : "Rebalance ready"}</b>
+                <span className="lbl">{shortDate(view.month)}</span>
               </div>
               <ul className={s.updateList}>
                 {updatePlan.changes.map((c) => (
                   <li key={c.text}>
                     <span>
-                      {c.sign && <b className={c.sign === "+" ? "up" : "dn"}>{c.sign}</b>} {c.text}
+                      {c.sign && <b>{c.sign}</b>} {c.text}
                     </span>
-                    <span className="mono small dim">{c.why}</span>
+                    <span className="lbl">{c.why}</span>
                   </li>
                 ))}
               </ul>
               <div className={s.updateAct}>
-                <button className="btn" onClick={() => setLater(true)}>Later</button>
-                <button className="btn pri" onClick={applyUpdate}>Rebalance · {usd(updatePlan.swapUsd)}</button>
+                <button className="btn sm" onClick={() => setLater(true)}>Later</button>
+                <button className="btn sm ink" onClick={applyUpdate}>Rebalance · {usd(updatePlan.swapUsd)}</button>
               </div>
             </section>
           )}
 
-          <section className={`card ${s.section}`} aria-label="Constituents">
-            <div className={s.sectionHead}>
-              <h2 className={s.h2}>Constituents</h2>
-              <span className="mono small muted">{view.rows.length} assets · 25% cap</span>
-            </div>
-            <div className="alloc-bar" aria-hidden>
-              {alloc.map((a, i) => (
-                <span key={a.key} style={{ flex: a.weight, background: ALLOC_COLORS[i % ALLOC_COLORS.length] }} />
-              ))}
-            </div>
-            <div className={s.legend}>
-              {alloc.map((a, i) => (
-                <span key={a.key}>
-                  <i style={{ background: ALLOC_COLORS[i % ALLOC_COLORS.length] }} />
-                  {a.symbol} <b>{weightPct(a.weight)}</b>
+          <div className={`card ${s.trade}`} id="invest">
+            {run ? (
+              <Running run={run} onRetry={retry} onDone={() => setRun(null)} />
+            ) : pendingFund ? (
+              <FundPanel
+                fund={pendingFund}
+                autoArmed={autoArmed && signerConfigured}
+                wallets={installedWallets}
+                onDeposit={(w) => void triggerWalletDeposit(pendingFund, w)}
+                onToggleManual={(m) => setPendingFund((cur) => (cur ? { ...cur, manual: m, status: m ? "waiting" : "pick", error: null } : null))}
+                onCancel={() => setPendingFund(null)}
+              />
+            ) : (
+              <>
+                {owned ? (
+                  <div className={s.position}>
+                    <span className="lbl">Your position</span>
+                    <span className={s.posValue}>{usd(value)}</span>
+                    {pos && pos.invested > 0 && (
+                      <span className="small num">
+                        {value - pos.invested >= 0 ? "+" : "−"}
+                        {usd(Math.abs(value - pos.invested))} · {pct(value / pos.invested - 1)} on {usd(pos.invested)} put in
+                      </span>
+                    )}
+                    <div className={`seg ${s.full}`} role="tablist" aria-label="Trade mode">
+                      {(["invest", "sell"] as const).map((m) => (
+                        <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
+                          {m === "invest" ? "Invest more" : "Sell"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <h2 className={s.tradeTitle}>Invest in {view.name}</h2>
+                    <p className="lbl">
+                      Buys all {view.rows.length} token{view.rows.length === 1 ? "" : "s"} in one go.
+                    </p>
+                  </div>
+                )}
+
+                {owned && mode === "sell" ? (
+                  <SellPanel lines={lines} onSell={sell} />
+                ) : (
+                  <>
+                    <div className={s.payRow}>
+                      <span className="lbl">Pay with</span>
+                      <div className="seg" role="radiogroup" aria-label="Pay with">
+                        {(["SOL", "USDC"] as const).map((c) => (
+                          <button key={c} role="radio" aria-checked={pay === c} className={pay === c ? "on" : ""} onClick={() => { setPay(c); setError(null); }}>
+                            {c}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="trade-amount" htmlFor="amt">
+                        <span>$</span>
+                        <input
+                          id="amt"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          value={draft}
+                          onChange={(e) => {
+                            const t = e.target.value.replace(/[^0-9.]/g, "");
+                            setDraft(t);
+                            const n = parseFloat(t);
+                            if (isFinite(n) && n >= 1) setAmount(Math.floor(n * 100) / 100);
+                            setError(null);
+                          }}
+                          onBlur={() => setAmt(parseFloat(draft) || 1)}
+                          aria-label="Amount in US dollars"
+                        />
+                      </label>
+                      <div className={`chips free ${s.amounts}`} role="radiogroup" aria-label="Quick amount">
+                        {AMOUNTS.map((a) => (
+                          <button key={a} type="button" role="radio" className="chip" aria-checked={amount === a} onClick={() => setAmt(a)}>
+                            ${a}
+                          </button>
+                        ))}
+                        {availUsd != null && availUsd >= 1 && (
+                          <button type="button" role="radio" className="chip" aria-checked={amount === Math.floor(availUsd * 100) / 100} onClick={() => setAmt(availUsd)}>
+                            Max
+                          </button>
+                        )}
+                      </div>
+                      {availNative && (
+                        <div className={`lbl ${s.avail}`}>
+                          {walletKind === "privy" && availUsd != null && availUsd < amount
+                            ? installedWallets.length === 1
+                              ? `Deposits from ${installedWallets[0].name} when you invest`
+                              : "You'll add money when you invest"
+                            : `Available: ${availNative}`}
+                        </div>
+                      )}
+                    </div>
+
+                    <dl className={s.rows}>
+                      <div className="trade-row"><dt>You pay</dt><dd>{usd(amount)} {pay}</dd></div>
+                      <div className="trade-row"><dt>Swap cost, est.</dt><dd>{usd(amount * method.cost)}</dd></div>
+                      <div className="trade-row"><dt>Network fee</dt><dd>~{usd(networkFee)}</dd></div>
+                      <div className="trade-row">
+                        <dt>{fundamental ? "Next rebalance" : "Picks refresh"}</dt>
+                        <dd>{fundamental ? `${nextPick}, ${autoArmed && signerConfigured ? "automatic" : "you confirm"}` : "Every 15 minutes"}</dd>
+                      </div>
+                    </dl>
+
+                    <button className="btn ink lg" onClick={buy}>
+                      {activeAddress ? `Invest ${usd(amount)}` : `Sign in and invest ${usd(amount)}`}
+                    </button>
+                    {error && <div className="alert" role="alert">{error}</div>}
+                    <p className="trade-fine">
+                      Tokens stay in your wallet. Sell any time. Swaps via Jupiter Ultra, no folio fee.
+                      {firstBuy && " Crypto is volatile: only invest what you can afford to lose."}
+                    </p>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          <AutoRebalanceCard
+            basketId={view.id}
+            kind={view.kind}
+            position={owned ? toAuto(pos) : null}
+            preBuy={{ enabled: autoArmed, onToggle: setAutoArmed, interval: autoInterval, onInterval: setAutoInterval }}
+          />
+        </aside>
+      </section>
+
+      <dl className={s.stats}>
+        {stats.map((st) => (
+          <div key={st.label} className={s.stat}>
+            <dt className="lbl">{st.label}</dt>
+            <dd className={s.statFig}>{st.value}</dd>
+            <dd className="lbl">{st.note}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <section className={s.lower}>
+        <div>
+          <div className={s.secHead}>
+            <h2>What it holds</h2>
+            <span className="lbl">
+              {fundamental ? `Picked ${shortDay(view.month)} · next pick ${nextPick}` : "Picked by the live signal, refreshed every 15 minutes"}
+            </span>
+          </div>
+          <ul className={s.holdings}>
+            {view.rows.map((r) => (
+              <Holding
+                key={r.mint}
+                image={r.image}
+                name={r.name}
+                symbol={r.symbol}
+                why={r.receipt}
+                weight={r.weight}
+                held={owned ? heldUsd(r.mint) : null}
+              />
+            ))}
+            {view.sol > 0.005 && (
+              <Holding
+                image={byMint[SOL_MINT]?.image ?? meta.solana?.image ?? null}
+                name="Solana"
+                symbol="SOL"
+                why={`Weight above the ${RULES.cap * 100}% cap, held in SOL`}
+                weight={view.sol}
+                held={owned ? heldUsd(SOL_MINT) : null}
+              />
+            )}
+          </ul>
+          {view.out.length > 0 && (
+            <p className={`lbl ${s.out}`}>
+              Dropped this month:{" "}
+              {view.out.map((o, i) => (
+                <span key={o.id}>
+                  {i > 0 && "; "}
+                  <b>{o.symbol}</b>, which {o.receipt.replace(/^earns/, "earns")}
                 </span>
               ))}
-            </div>
-            <div className={`table-scroll ${s.tableWrap}`}>
-              <table className={`ledger-table ${s.table}`}>
-                <thead>
-                  <tr>
-                    <th scope="col">Asset</th>
-                    <th scope="col">Signal</th>
-                    <th scope="col">Price</th>
-                    <th scope="col">Weight</th>
-                    {owned && <th scope="col">Held</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {view.rows.map((r) => (
-                    <tr key={r.mint}>
-                      <td>
-                        <span className="ledger-token">
-                          <TokenAvatar src={r.image} symbol={r.symbol} name={r.name} size={28} />
-                          <span>
-                            <b>{r.name}</b>
-                            <small className="mono">{r.symbol}</small>
-                          </span>
-                        </span>
-                      </td>
-                      <td className={s.receipt}>{r.receipt}</td>
-                      <td>{price(prices[r.id] ?? r.price)}</td>
-                      <td>
-                        <span className={s.weight}>
-                          <b>{weightPct(r.weight)}</b>
-                          <span className={s.mini}><i style={{ width: `${Math.min(100, (r.weight / 0.25) * 100)}%` }} /></span>
-                        </span>
-                      </td>
-                      {owned && <td>{usd(heldUsd(r.mint))}</td>}
-                    </tr>
-                  ))}
-                  {view.sol > 0.005 && (
-                    <tr>
-                      <td>
-                        <span className="ledger-token">
-                          <TokenAvatar src={byMint[SOL_MINT]?.image ?? meta.solana?.image ?? null} symbol="SOL" name="Solana" size={28} />
-                          <span>
-                            <b>SOL (overflow)</b>
-                            <small className="mono">SOL</small>
-                          </span>
-                        </span>
-                      </td>
-                      <td className={s.receipt}>Above 25% weight cap</td>
-                      <td>{price(prices.solana ?? solPrice)}</td>
-                      <td>
-                        <span className={s.weight}>
-                          <b>{weightPct(view.sol)}</b>
-                          <span className={s.mini}><i style={{ width: `${Math.min(100, (view.sol / 0.25) * 100)}%` }} /></span>
-                        </span>
-                      </td>
-                      {owned && <td>{usd(heldUsd(SOL_MINT))}</td>}
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section className={`card ${s.section}`} aria-label="Methodology">
-            <div className={s.sectionHead}>
-              <h2 className={s.h2}>Methodology</h2>
-              {view.kind === "fundamental" && <span className="mono small muted">{monthName(view.month)} picks</span>}
-            </div>
-            <p className={s.sentence}>{view.sentence}</p>
-            <div className={s.specs}>
-              <span>Cadence <b>{view.cadence}</b></span>
-              <span>Cap <b>25%</b></span>
-              <span>Fee <b>0%</b></span>
-              <span>Router <b>Jupiter Ultra</b></span>
-              <span>Source <b>{view.source}</b></span>
-            </div>
-            {view.kind === "fundamental" ? (
-              <Link href={`/proof#${view.id}`} className={s.proofLink}>
-                Backtest &amp; method <ArrowUpRight size={14} aria-hidden />
-              </Link>
-            ) : (
-              <p className="trade-fine">Refreshes every 15m with onchain liquidity checks. Not backtested.</p>
-            )}
-          </section>
+              .
+            </p>
+          )}
         </div>
+
+        <div>
+          <h2 className={s.secHead}>How it picks</h2>
+          <ol className={s.steps}>
+            {(fundamental
+              ? [
+                  ["Measure", view.sentence],
+                  [
+                    "Filter",
+                    `${method.universe} Solana app tokens, each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of daily trading volume and ${RULES.minHistoryDays} days of price history.`,
+                  ],
+                  [
+                    `Keep the top ${RULES.topN}`,
+                    `Weighted by score, none above ${RULES.cap * 100}%; any excess sits in SOL. Re-picked on the 1st${view.test ? `, about ${Math.round(view.test.avgTurnover * 100)}% of the basket changes each month` : ""}.`,
+                  ],
+                ]
+              : [
+                  ["Read the signal", view.sentence],
+                  ["Filter", "Only tokens with real Solana DEX liquidity. Stablecoins, liquid-staking tokens and wrapped majors are left out."],
+                  [`Keep the top ${RULES.topN}`, `Weighted by score, none above ${RULES.cap * 100}%. Checked every 15 minutes.`],
+                ]
+            ).map(([h, p], i) => (
+              <li key={h}>
+                <span className={s.n}>{i + 1}</span>
+                <div>
+                  <b>{h}</b>
+                  <p className="lbl">{p}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p className={`lbl ${s.method}`}>
+            {fundamental ? (
+              <>
+                Point-in-time backtest net of {(method.cost * 100).toFixed(2)}% per swap (75th-percentile Jupiter cost); delisted tokens go to zero.{" "}
+                {view.id === "most-used"
+                  ? "CoinGecko holder counts include dust and airdrop wallets and start in late 2024."
+                  : "DefiLlama backfills history when it adds apps."}{" "}
+                CoinGecko volume includes centralised exchanges. Data from {view.source}, snapshot {shortDate(method.snapshot)}.
+              </>
+            ) : (
+              <>The chart holds today&apos;s mix over the window; it is not a point-in-time backtest. Data from {view.source}.</>
+            )}
+          </p>
+          <DotCanvas field={picksScene} className={`dots ${s.art}`} label="Dot drawing of a low sun on the horizon" />
+        </div>
+      </section>
+
+      <div className={s.dock} data-hidden={tradeVisible || undefined}>
+        <button type="button" className="btn ink lg" onClick={goToTrade}>
+          {owned ? "Invest or sell" : "Invest"}
+        </button>
+        <p className="lbl">Tokens stay in your wallet · sell any time</p>
       </div>
     </div>
   );
 }
+
+function Holding({ image, name, symbol, why, weight, held }: { image: string | null; name: string; symbol: string; why: string; weight: number; held: number | null }) {
+  return (
+    <li className={s.holding}>
+      <TokenAvatar src={image} symbol={symbol} name={name} size={36} />
+      <div className={s.who}>
+        <div className={s.nm}>
+          <span>{name}</span>
+          {symbol.toLowerCase() !== name.toLowerCase() && <span className={s.tk}>{symbol}</span>}
+        </div>
+        <div className={s.why}>
+          {why.charAt(0).toUpperCase() + why.slice(1)}
+          {held != null && <> · {usd(held)} held</>}
+        </div>
+      </div>
+      <span className={s.bar} aria-hidden>
+        <i style={{ width: `${Math.min(100, (weight / RULES.cap) * 100)}%` }} />
+      </span>
+      <span className={s.pct}>{(weight * 100).toFixed(1)}%</span>
+    </li>
+  );
+}
+
+type Stat = { label: string; value: string; note: string };
+const DAY = 86_400_000;
+const nextMonthStart = (iso: string) => {
+  const d = new Date(iso + "T00:00:00Z");
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+};
+const shortDay = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const pts = (x: number) => `${Math.abs(x * 100).toFixed(1)} points ${x >= 0 ? "ahead" : "behind"}`;
+
+/** Since launch of the backtest, last 12 months, worst fall from a high, and the random-basket test, all from the charted series. */
+function fundamentalStats(view: BasketView, topN: number): Stat[] {
+  const se = view.series;
+  const last = se[se.length - 1];
+  const sol = se.flatMap((p) => (p.sol != null ? [{ t: p.t, v: p.sol }] : []));
+  const out: Stat[] = [];
+  out.push({
+    label: `Since ${monthYear(view.test?.from ?? new Date(se[0].t).toISOString().slice(0, 10))}`,
+    value: pct(last.v - 1),
+    note: last.sol != null ? `SOL ${pct(last.sol - 1)} over the same time` : "After swap costs",
+  });
+  const y = retWindow(se, 365, true);
+  const ys = sol.length === se.length ? retWindow(sol, 365, true) : null;
+  if (y != null) out.push({ label: "Last 12 months", value: pct(y), note: ys != null ? `SOL ${pct(ys)}, so ${pts(y - ys)}` : "After swap costs" });
+  let peak = se[0];
+  let worst = { dd: 0, peak: se[0].t, trough: se[0].t };
+  for (const p of se) {
+    if (p.v > peak.v) peak = p;
+    const dd = p.v / peak.v - 1;
+    if (dd < worst.dd) worst = { dd, peak: peak.t, trough: p.t };
+  }
+  const my = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+  out.push({ label: "Worst drop", value: pct(worst.dd), note: worst.dd < 0 ? `${my(worst.peak)} high to ${my(worst.trough)} low` : "Never fell below a high" });
+  const t = view.test;
+  if (t?.beatRandom != null && t.randomRuns) {
+    const n = Math.round(t.beatRandom * t.randomRuns);
+    out.push({
+      label: "Vs random picks",
+      value: `${n} of ${t.randomRuns}`,
+      note: n === t.randomRuns ? `Beat every random ${topN}-token basket` : `Random ${topN}-token baskets it beat`,
+    });
+  }
+  return out;
+}
+
+function strategyStats(view: BasketView): Stat[] {
+  const se = view.series;
+  const r = retWindow(se, 30);
+  const sol = se.flatMap((p) => (p.sol != null ? [{ t: p.t, v: p.sol }] : []));
+  const rs = sol.length === se.length ? retWindow(sol, 30) : null;
+  const days = se.length > 1 ? Math.round((se[se.length - 1].t - se[0].t) / DAY) : 0;
+  return [
+    { label: `Last ${days} days`, value: r == null ? "—" : pct(r), note: "Today's mix, not a backtest" },
+    { label: "SOL, same days", value: rs == null ? "—" : pct(rs), note: r != null && rs != null ? `Mix is ${pts(r - rs)}` : "No SOL price" },
+    { label: "Holdings", value: String(view.rows.length + (view.sol > 0.005 ? 1 : 0)), note: `None above ${RULES.cap * 100}%` },
+    { label: "Picks refresh", value: "15 min", note: view.source },
+  ];
+}
+
 
 function Running({ run, onRetry, onDone }: { run: Run; onRetry: (k: string) => void; onDone: () => void }) {
   const states = run.legs.map((l) => run.state[l.key]);
@@ -656,11 +898,11 @@ function Running({ run, onRetry, onDone }: { run: Run; onRetry: (k: string) => v
     <div className={s.run} aria-live="polite">
       <div className={s.runHead}>
         <span className="lbl">{status}</span>
-        <span className="mono small muted">{done}/{run.legs.length}</span>
+        <span className="small num dim">{done}/{run.legs.length}</span>
       </div>
       <div className={s.runTotal}>
         <span className={s.posValue}>{usd(okUsd)}</span>
-        <span className="mono small dim">of {usd(run.total)} {verb}</span>
+        <span className="small num dim">of {usd(run.total)} {verb}</span>
       </div>
       <div className={s.progress}><i style={{ width: `${run.legs.length ? (done / run.legs.length) * 100 : 100}%` }} /></div>
       <ul className="run-list">
@@ -746,15 +988,15 @@ function SellPanel({ lines, onSell }: { lines: HeldLine[]; onSell: (fraction: nu
           ))}
         </div>
       </div>
-      <div className={`${s.chips} ${s.chips3}`} role="radiogroup" aria-label="How much">
+      <div className={`chips ${s.thirds}`} role="radiogroup" aria-label="How much">
         {[0.25, 0.5, 1].map((f) => (
-          <button key={f} role="radio" aria-checked={fraction === f} className={fraction === f ? s.on : ""} onClick={() => setFraction(f)}>
+          <button key={f} type="button" role="radio" className="chip" aria-checked={fraction === f} onClick={() => setFraction(f)}>
             {f * 100}%
           </button>
         ))}
       </div>
       <div className={s.quote}>
-        <span className="dim small">You receive</span>
+        <span className="lbl">You receive</span>
         <span className={s.quoteV}>{quote == null ? "…" : `~${quote.toFixed(to === "SOL" ? 3 : 2)} ${to}`}</span>
       </div>
       <div className={s.fees}>
@@ -766,5 +1008,119 @@ function SellPanel({ lines, onSell }: { lines: HeldLine[]; onSell: (fraction: nu
       </button>
       <p className="trade-fine">Quote via Jupiter Ultra; final output may vary.</p>
     </>
+  );
+}
+
+const shortAddr = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+function fmtDeposit(needSol: bigint, needUsdc: bigint): string {
+  const parts: string[] = [];
+  if (needUsdc > 0n) parts.push(`${(Number(needUsdc) / 1e6).toFixed(2)} USDC`);
+  if (needSol > 0n) parts.push(`${(Number(needSol) / LAMPORTS).toFixed(3)} SOL`);
+  return parts.join(" + ");
+}
+
+function FundPanel({
+  fund,
+  autoArmed,
+  wallets,
+  onDeposit,
+  onToggleManual,
+  onCancel,
+}: {
+  fund: PendingFund;
+  autoArmed: boolean;
+  wallets: InstalledWallet[];
+  onDeposit: (walletName: string) => void;
+  onToggleManual: (manual: boolean) => void;
+  onCancel: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const amountText = fmtDeposit(fund.needSol, fund.needUsdc);
+  const busy = fund.status === "signing" || fund.status === "confirming";
+
+  const copyAddr = async () => {
+    try {
+      await navigator.clipboard.writeText(fund.signer.owner);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+      toast.success("Address copied");
+    } catch {
+      toast.error("Couldn't copy address");
+    }
+  };
+
+  return (
+    <div className={s.run}>
+      <div className={s.runHead}>
+        <span className="lbl">Invest {usd(fund.amount)}</span>
+        <button type="button" className={s.textBtn} onClick={onCancel} disabled={fund.status === "confirming"}>
+          Cancel
+        </button>
+      </div>
+
+      <ol className={s.flowSteps} aria-label="Steps">
+        <li className={s.flowActive}>1. Deposit</li>
+        <li>2. Buy</li>
+        {autoArmed && <li>3. Auto-rebalance</li>}
+      </ol>
+
+      <div className={s.fundBox}>
+        <span className="lbl">Amount needed</span>
+        <span className={s.fundAmt}>{amountText}</span>
+        <span className="small dim">
+          Covers {usd(fund.amount)} investment + Solana network fees. Buys immediately after deposit.
+        </span>
+      </div>
+
+      {busy ? (
+        <div className={s.fundBusy}>
+          <Loader2 size={16} className={s.spin} aria-hidden />
+          <span>
+            {fund.status === "signing"
+              ? `Approve ${amountText} in ${fund.busyWallet ?? "wallet"}…`
+              : "Confirming deposit on Solana…"}
+          </span>
+        </div>
+      ) : !fund.manual && wallets.length > 0 ? (
+        <div className={s.fundActions}>
+          {wallets.map((w) => (
+            <button key={w.name} type="button" className="btn ink lg wide" onClick={() => onDeposit(w.name)}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={w.icon} alt="" width={18} height={18} />
+              Deposit with {w.name}
+            </button>
+          ))}
+          <button type="button" className={s.textBtn} onClick={() => onToggleManual(true)}>
+            Send from another wallet or exchange
+          </button>
+        </div>
+      ) : (
+        <div className={s.fundActions}>
+          <button type="button" className={s.addrBox} onClick={copyAddr}>
+            <span className="num">{shortAddr(fund.signer.owner)}</span>
+            <span className={s.addrCopy}>
+              {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+              {copied ? "Copied" : "Copy"}
+            </span>
+          </button>
+          <div className={s.fundWait}>
+            <Loader2 size={14} className={s.spin} aria-hidden />
+            <span>Waiting for {amountText}… buys automatically on arrival</span>
+          </div>
+          {wallets.length > 0 && (
+            <button type="button" className={s.textBtn} onClick={() => onToggleManual(false)}>
+              Deposit directly with {wallets[0].name}
+            </button>
+          )}
+        </div>
+      )}
+
+      {fund.error && (
+        <div className="alert" role="alert">
+          {fund.error}
+        </div>
+      )}
+    </div>
   );
 }

@@ -3,7 +3,7 @@
 // an enrolled basket from the user's embedded wallet. AutoRebalanceCard sits on a basket;
 // AutoRebalanceOverview on the portfolio, with the kill switch.
 import Link from "next/link";
-import { ArrowUpRight, ChevronDown, Loader2, ShieldCheck, Zap } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { useFolioAuth } from "./Wallet";
@@ -54,7 +54,6 @@ function ago(iso?: string) {
   return `${Math.round(m / 1440)}d ago`;
 }
 const STATUS_LABEL: Record<History["status"], string> = { ok: "Rebalanced", partial: "Partial", skipped: "No drift", error: "Failed" };
-const STATUS_TONE: Record<History["status"], string> = { ok: "pos", partial: "cobalt", skipped: "", error: "neg" };
 
 // ---------------------------------------------------------------- shared status store
 
@@ -166,9 +165,6 @@ export async function syncAutoPosition(getToken: () => Promise<string | null>, b
 function Head({ on, busy, toggle, disabled, label }: { on?: boolean; busy?: boolean; toggle?: () => void; disabled?: boolean; label?: string }) {
   return (
     <div className={s.head}>
-      <span className={s.icon} data-on={!!on} aria-hidden>
-        <Zap size={14} strokeWidth={2.2} />
-      </span>
       <b className={s.title}>Auto-rebalance</b>
       {toggle && (
         <button
@@ -176,8 +172,7 @@ function Head({ on, busy, toggle, disabled, label }: { on?: boolean; busy?: bool
           role="switch"
           aria-checked={!!on}
           aria-label={label ?? "Auto-rebalance"}
-          className={s.switch}
-          data-on={!!on}
+          className="switch"
           data-busy={!!busy}
           onClick={toggle}
           disabled={disabled || busy}
@@ -213,7 +208,7 @@ function SignIn() {
     <>
       <p className={s.copy}>Rebalance automatically via a revocable Jupiter-only signer.</p>
       <button type="button" className="btn sm wide" onClick={() => (needsWallet ? void createEmbeddedWallet() : login())}>
-        {needsWallet ? "Create wallet" : "Sign in to enable"}
+        {needsWallet ? "Set up account" : "Sign in to enable"}
       </button>
     </>
   );
@@ -235,7 +230,7 @@ function SwapList({ swaps }: { swaps: Swap[] }) {
               {w.label}
             </span>
           )}
-          <span className="mono">{usd(w.usd)}</span>
+          <span className={`num ${s.swapV}`}>{usd(w.usd)}</span>
         </li>
       ))}
     </ul>
@@ -289,12 +284,24 @@ function IntervalPicker({
 
 // ---------------------------------------------------------------- basket card
 
-export function AutoRebalanceCard({ basketId, kind, position }: { basketId: string; kind: Kind; position: AutoPosition | null }) {
+export function AutoRebalanceCard({
+  basketId,
+  kind,
+  position,
+  preBuy,
+}: {
+  basketId: string;
+  kind: Kind;
+  position: AutoPosition | null;
+  preBuy?: { enabled: boolean; onToggle: (next: boolean) => void; interval: RebalanceInterval; onInterval: (next: RebalanceInterval) => void };
+}) {
   const auth = useFolioAuth();
   const { data, error, loading } = useRebalanceStatus();
   const [busy, setBusy] = useState<"toggle" | "interval" | "run" | "revoke" | null>(null);
   const [lastRun, setLastRun] = useState<RebalanceRunResult | null>(null);
-  const [pickedInterval, setPickedInterval] = useState<RebalanceInterval>(defaultInterval(kind));
+  const [localInterval, setLocalInterval] = useState<RebalanceInterval>(defaultInterval(kind));
+  const pickedInterval = preBuy?.interval ?? localInterval;
+  const setPickedInterval = preBuy?.onInterval ?? setLocalInterval;
 
   if (!auth.signerConfigured || data?.configured === false || data?.signerConfigured === false) {
     return (
@@ -304,6 +311,30 @@ export function AutoRebalanceCard({ basketId, kind, position }: { basketId: stri
       </section>
     );
   }
+
+  const owned = !!position && Object.values(position.amounts ?? {}).some((a) => BigInt(a) > 0n);
+
+  // Before owning this basket, let the user arm/configure auto-rebalance so Invest starts it automatically.
+  if (!owned && preBuy) {
+    return (
+      <section className={`card ${s.card}`} aria-label="Auto-rebalance">
+        <Head
+          on={preBuy.enabled}
+          toggle={() => preBuy.onToggle(!preBuy.enabled)}
+          label="Auto-rebalance when you invest"
+        />
+        {preBuy.enabled ? (
+          <>
+            <IntervalPicker kind={kind} value={preBuy.interval} onChange={preBuy.onInterval} />
+            <p className={s.copy}>Starts automatically when you invest · {cadenceOf(kind, preBuy.interval)}.</p>
+          </>
+        ) : (
+          <p className={s.copy}>Off. Rebalance manually whenever weights shift.</p>
+        )}
+      </section>
+    );
+  }
+
   if (auth.walletKind !== "privy") {
     return (
       <section className={`card ${s.card}`} aria-label="Auto-rebalance">
@@ -315,7 +346,6 @@ export function AutoRebalanceCard({ basketId, kind, position }: { basketId: stri
 
   const enrollment = data?.enrollments.find((e) => e.basketId === basketId && e.enabled) ?? null;
   const on = !!enrollment;
-  const owned = !!position && Object.values(position.amounts ?? {}).some((a) => BigInt(a) > 0n);
   const activeInterval: RebalanceInterval = enrollment?.interval ?? pickedInterval;
 
   const withToken = async <T,>(fn: (token: string) => Promise<T>) => {
@@ -426,7 +456,7 @@ export function AutoRebalanceCard({ basketId, kind, position }: { basketId: stri
           <p className={s.copy}>
             {owned
               ? `Jupiter-only signer · ${cadenceOf(kind, pickedInterval)}.`
-              : "Invest with your embedded wallet to enable."}
+              : "Invest to start auto-rebalancing."}
             {error && !loading && <span className={s.err}> {error}</span>}
           </p>
         </>
@@ -487,12 +517,9 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
   return (
     <section className={`card ${s.overview}`} aria-labelledby="auto-ov-h">
       <div className={s.ovHead}>
-        <span className={s.icon} data-on={active} aria-hidden>
-          <Zap size={14} strokeWidth={2.2} />
-        </span>
         <h2 id="auto-ov-h" className={s.ovTitle}>Auto-rebalance</h2>
         {ready && auth.walletKind === "privy" && (
-          <span className={`badge ${active ? "pos" : ""}`}>
+          <span className="badge">
             <i className={s.badgeDot} data-on={active} aria-hidden />
             {active ? "Active" : "Inactive"}
           </span>
@@ -525,11 +552,11 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
                         <small>{cadenceOf(b?.kind ?? "strategy", e.interval, e.driftThresholdPct)}</small>
                       </span>
                       {last ? (
-                        <span className={`badge ${STATUS_TONE[last.status]}`}>{STATUS_LABEL[last.status]}</span>
+                        <span className="badge">{STATUS_LABEL[last.status]}</span>
                       ) : (
                         <span className="badge">Waiting</span>
                       )}
-                      <span className={`mono ${s.rowWhen}`}>{ago(e.lastRebalancedAt ?? e.lastCheckedAt)}</span>
+                      <span className={`num ${s.rowWhen}`}>{ago(e.lastRebalancedAt ?? e.lastCheckedAt)}</span>
                       <ChevronDown size={15} className={s.chev} data-open={expanded} aria-hidden />
                     </button>
                     {expanded && (
@@ -546,9 +573,9 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
                           e.history.slice(0, 5).map((h) => (
                             <div key={h.at} className={s.logItem}>
                               <div className={s.logHead}>
-                                <span className="mono">{new Date(h.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
-                                <span className="muted">{h.trigger === "cron" ? "Scheduled" : "Manual"}</span>
-                                <span className={`badge ${STATUS_TONE[h.status]}`}>{STATUS_LABEL[h.status]}</span>
+                                <span className="num">{new Date(h.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                                <span className="dim">{h.trigger === "cron" ? "Scheduled" : "Manual"}</span>
+                                <span className="badge">{STATUS_LABEL[h.status]}</span>
                               </div>
                               <p className={s.summary}>{h.summary}</p>
                               <SwapList swaps={h.swaps} />
