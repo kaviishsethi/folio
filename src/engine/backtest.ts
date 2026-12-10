@@ -1,7 +1,7 @@
 // Monthly backtest using only data known on each rebalance date.
 import { RULES } from "./rules.ts";
 import { at, firstDay, mean } from "./series.ts";
-import type { Dataset, TokenData } from "./types.ts";
+import type { BasketUniverse, Dataset, TokenData } from "./types.ts";
 import type { BasketDef } from "./baskets.ts";
 import { targetWeights, type Target } from "./weights.ts";
 
@@ -17,6 +17,9 @@ export function eligible(t: TokenData, d: number): boolean {
   if (at(t.price, d, 2) == null) return false;
   return (mean(t.volume, d - 30, d) ?? 0) >= RULES.minVolume30d;
 }
+
+/** In a basket's universe: Solana app tokens or tokenized stocks (never both). */
+export const inUniverse = (t: TokenData, universe: BasketUniverse = "protocol"): boolean => (t.assetClass ?? "protocol") === universe;
 
 export function monthStarts(ds: Dataset, fromIso: string): number[] {
   const start = Date.parse(ds.start + "T00:00:00Z");
@@ -35,7 +38,7 @@ export type Picker = (d: number) => (Target & { eligible: number }) | null;
 
 export function basketPicker(ds: Dataset, b: BasketDef): Picker {
   return (d) => {
-    const pool = ds.tokens.filter((t) => eligible(t, d));
+    const pool = ds.tokens.filter((t) => inUniverse(t, b.universe ?? "protocol") && eligible(t, d));
     const scored = pool.flatMap((t) => {
       const s = b.metric(t, d);
       return s ? [{ id: t.id, ...s }] : [];
@@ -44,9 +47,9 @@ export function basketPicker(ds: Dataset, b: BasketDef): Picker {
   };
 }
 
-export function equalWeightPicker(ds: Dataset): Picker {
+export function equalWeightPicker(ds: Dataset, universe: BasketUniverse = "protocol"): Picker {
   return (d) => {
-    const pool = ds.tokens.filter((t) => eligible(t, d));
+    const pool = ds.tokens.filter((t) => inUniverse(t, universe) && eligible(t, d));
     if (pool.length === 0) return null;
     return {
       holdings: pool.map((t) => ({ id: t.id, score: 1, receipt: "", weight: 1 / pool.length })),

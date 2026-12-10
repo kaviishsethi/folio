@@ -42,3 +42,10 @@ export function circulating(mcap: Series, price: Series, d: number): number | nu
   const p = at(price, d, 3);
   return m && p ? m / p : null;
 }
+
+/** Corporate market cap of a tokenized stock: token price × the company's SEC-reported shares. */
+export function corpMcap(t: { price: Series; secShares?: Series }, d: number): number | null {
+  const p = at(t.price, d, 3);
+  const sh = t.secShares ? at(t.secShares, d, 5) : null;
+  return p != null && p > 0 && sh != null && sh > 0 ? p * sh : null;
+}

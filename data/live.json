@@ -281,6 +281,114 @@
        "receipt": "$6.2M 30d fees · $74.9M/yr run-rate · out of the top 6"
       }
      ]
+    },
+    "stock-money-makers": {
+     "holdings": [
+      {
+       "id": "amazon-xstock",
+       "weight": 0.25,
+       "receipt": "$28/yr per $100 · $797.5B TTM rev"
+      },
+      {
+       "id": "circle-xstock",
+       "weight": 0.2036,
+       "receipt": "$23/yr per $100 · $3.0B TTM rev"
+      },
+      {
+       "id": "coinbase-xstock",
+       "weight": 0.1777,
+       "receipt": "$20/yr per $100 · $5.6B TTM rev"
+      },
+      {
+       "id": "meta-xstock",
+       "weight": 0.1318,
+       "receipt": "$15/yr per $100 · $241.6B TTM rev"
+      },
+      {
+       "id": "mcdonald-s-xstock",
+       "weight": 0.1213,
+       "receipt": "$14/yr per $100 · $27.8B TTM rev"
+      },
+      {
+       "id": "alphabet-xstock",
+       "weight": 0.1156,
+       "receipt": "$13/yr per $100 · $471.1B TTM rev"
+      }
+     ],
+     "sol": 0,
+     "out": []
+    },
+    "stock-earnings": {
+     "holdings": [
+      {
+       "id": "alphabet-xstock",
+       "weight": 0.2208,
+       "receipt": "$6.5/yr profit per $100 (15× P/E) · $235.7B TTM"
+      },
+      {
+       "id": "nvidia-xstock",
+       "weight": 0.1769,
+       "receipt": "$5.2/yr profit per $100 (19× P/E) · $192.9B TTM"
+      },
+      {
+       "id": "amazon-xstock",
+       "weight": 0.1614,
+       "receipt": "$4.7/yr profit per $100 (21× P/E) · $134.8B TTM"
+      },
+      {
+       "id": "meta-xstock",
+       "weight": 0.1568,
+       "receipt": "$4.6/yr profit per $100 (22× P/E) · $75.2B TTM"
+      },
+      {
+       "id": "mcdonald-s-xstock",
+       "weight": 0.15,
+       "receipt": "$4.4/yr profit per $100 (23× P/E) · $9.0B TTM"
+      },
+      {
+       "id": "microsoft-xstock",
+       "weight": 0.1341,
+       "receipt": "$3.9/yr profit per $100 (25× P/E) · $142.6B TTM"
+      }
+     ],
+     "sol": 0,
+     "out": []
+    },
+    "stock-growth": {
+     "holdings": [
+      {
+       "id": "nvidia-xstock",
+       "weight": 0.25,
+       "receipt": "up 83% YoY rev · $303.0B TTM"
+      },
+      {
+       "id": "meta-xstock",
+       "weight": 0.1808,
+       "receipt": "up 28% YoY rev · $241.6B TTM"
+      },
+      {
+       "id": "circle-xstock",
+       "weight": 0.1685,
+       "receipt": "up 26% YoY rev · $3.0B TTM"
+      },
+      {
+       "id": "alphabet-xstock",
+       "weight": 0.1459,
+       "receipt": "up 22% YoY rev · $471.1B TTM"
+      },
+      {
+       "id": "robinhood-xstock",
+       "weight": 0.1372,
+       "receipt": "up 21% YoY rev · $5.1B TTM"
+      },
+      {
+       "id": "microsoft-xstock",
+       "weight": 0.1177,
+       "receipt": "up 18% YoY rev · $346.4B TTM"
+      }
+     ],
+     "sol": 0,
+     "out": []
     }
    },
    "equalWeight": [
@@ -304,6 +412,24 @@
     "render-token",
     "sanctum-2",
     "solayer"
+   ],
+   "equalWeightEquity": [
+    "alphabet-xstock",
+    "amazon-xstock",
+    "apple-xstock",
+    "circle-xstock",
+    "coinbase-xstock",
+    "gold-xstock",
+    "mcdonald-s-xstock",
+    "meta-xstock",
+    "microsoft-xstock",
+    "microstrategy-xstock",
+    "nasdaq-xstock",
+    "nvidia-xstock",
+    "robinhood-xstock",
+    "sp500-xstock",
+    "spacex-xstocks",
+    "tesla-xstock"
    ]
   }
  ]

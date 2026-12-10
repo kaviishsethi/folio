@@ -1,34 +1,52 @@
 # folio
 
-Non-custodial Solana investment baskets built on fundamentals and live CoinGecko signals.
+Non-custodial Solana investment baskets, in two universes that are never mixed: **Solana app baskets** picked by protocol fundamentals (DefiLlama + CoinGecko API) and **tokenized stock baskets** picked by company fundamentals (SEC EDGAR + CoinGecko API). Plus 10 live CoinGecko strategies and a custom strategy builder (`/build`) for either universe.
 
 Invest in one click through Jupiter Ultra, straight to your own wallet, with optional revocable auto-rebalancing via Privy embedded wallets.
 
+Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data).
+
 ## Baskets
 
-### Fundamentals (monthly · point-in-time backtested)
+### Monthly (point-in-time backtested)
 
-| Basket | Metric |
-|---|---|
-| **Money Makers** | Annualized 30-day revenue divided by market cap |
-| **Rising Fast** | 90-day revenue growth vs. prior 90 days ($250k minimum base) |
-| **Most Used** | 90-day growth in onchain token holders via CoinGecko |
+| Universe | Basket | Metric | Data |
+|---|---|---|---|
+| Solana apps | **Money Makers** | Annualized 30-day revenue ÷ market cap | DefiLlama + CoinGecko |
+| Solana apps | **Fee Yield** | Annualized 30-day protocol fees ÷ market cap | DefiLlama + CoinGecko |
+| Solana apps | **Fee Giants** | Top Solana apps by 30-day user fees | DefiLlama |
+| Solana apps | **Revenue Giants** | Top Solana apps by 30-day protocol revenue | DefiLlama |
+| Solana apps | **Holder Yield** | Annualized 30-day holders revenue (buybacks, burns, fee-share) ÷ market cap | DefiLlama + CoinGecko |
+| Solana apps | **Rising Fast** | 90-day revenue growth vs. the prior 90 days ($250k minimum base) | DefiLlama |
+| Solana apps | **Most Used** | 90-day growth in onchain token holders | CoinGecko |
+| Tokenized stocks | **Stock Money Makers** | Trailing 12-month GAAP revenue ÷ corporate market cap | SEC EDGAR + CoinGecko |
+| Tokenized stocks | **Stock Earnings** | Trailing 12-month GAAP net income ÷ corporate market cap | SEC EDGAR + CoinGecko |
+| Tokenized stocks | **Stock Growth** | Year-over-year trailing 12-month GAAP revenue growth | SEC EDGAR |
 
-Shared rules: top 6 tokens, score-weighted with a 25% cap per token, $1M+ 30d average daily volume, 90d history, monthly rebalance on the 1st.
+Universes: 73 Solana app tokens; 117 BackedFi xStocks (106 active, 11 delisted), of which 41 have SEC EDGAR revenue series. Corporate market cap is the xStock price × SEC-reported common shares. Shared rules: top 6 tokens, score-weighted with a 25% cap per token, $1M+ 30-day average daily volume, 90 days of history, monthly rebalance on the 1st.
 
-Backtest (snapshot 2026-12-08, net of 0.44% one-way Jupiter swap cost):
+Backtest (snapshot 2026-12-10, net of a 0.43% one-way Jupiter swap cost: the 75th percentile of $1,000 quotes across 20 liquid Solana app tokens):
 
-| Basket | Since | Basket | SOL | Equal-weight mix | Beat random (500 runs) |
-|---|---|---|---|---|---|
-| Money Makers | May 2024 | −5% | −54% | −84% | 100% |
-| Rising Fast | Dec 2024 | −78% | −75% | −91% | 95% |
-| Most Used | Feb 2025 | −94% | −75% | −88% | 5% |
+| Basket | Since | Basket | SOL | Equal-weight mix | Worst drop | Beat random (500 runs) |
+|---|---|---|---|---|---|---|
+| Money Makers | May 2024 | −2% | −54% | −84% | −81% | 100% |
+| Fee Yield | May 2024 | −39% | −54% | −84% | −87% | 100% |
+| Fee Giants | May 2024 | −54% | −54% | −84% | −88% | 99% |
+| Revenue Giants | May 2024 | −63% | −54% | −84% | −90% | 92% |
+| Holder Yield | Aug 2025 | −58% | −66% | −81% | −81% | 96% |
+| Rising Fast | Dec 2024 | −78% | −75% | −91% | −83% | 95% |
+| Most Used | Feb 2025 | −94% | −75% | −88% | −95% | 6% |
+| Stock Money Makers* | Oct 2025 | −10% | −72% | −24% | −22% | 98% |
+| Stock Earnings* | Oct 2025 | −23% | −72% | −24% | −33% | 72% |
+| Stock Growth* | Oct 2025 | −40% | −72% | −24% | −44% | 3% |
 
-Evidence and cut strategies (Shrinkers, Crowd Favorites): [docs/data-checks.md](docs/data-checks.md) and `/proof`.
+\*Tokenized stock baskets have a short window (Oct 2025 to Dec 2026, 15 rebalances, one market regime). Their equal-weight mix is the liquid BackedFi xStocks, dragged to −24% by the crypto equities (MSTRX −80%, COINX −70%, CRCLX −65%). SEC EDGAR filings are used only from their `filed` date. Every xStock is a Token-2022 mint whose issuer holds a freeze authority, a permanent delegate (can move or burn any balance) and a pause switch, and xStocks are offered under Regulation S to non-U.S. persons only. Stock Growth lost to its equal-weight mix and beat only 3% of random baskets; it stays on the table next to the winners, because Folio does not cherry-pick.
+
+Evidence, issuer choice (BackedFi xStocks over Ondo Global Markets and Backpack Securities), fundamentals source (SEC EDGAR over Yahoo Finance) and cut strategies (Shrinkers, Crowd Favorites): [docs/data-checks.md](docs/data-checks.md).
 
 ### Live CoinGecko Strategies (refreshed every 15m · onchain liquidity checked)
 
-- **Signals:** Trending on Solana, Crowd Bullish, Relative Strength, Net Buyer Flow, Fair Float
+- **Signals:** Trending on Solana, Crowd Bullish, Relative Strength, Net Buyer Flow, Fair Float, TVL Value, Capital Efficiency
 - **Sectors:** Solana DeFi, Solana AI & DePIN, Solana Memes
 
 ## Run locally
@@ -38,7 +56,7 @@ Requires Node 22.18 or later.
 ```bash
 git clone git@github.com:kaviishsethi/folio.git && cd folio
 npm install
-cp .env.example .env.local   # fill in COINGECKO_API_KEY, SOLANA_RPC_URL, and optional Privy keys
+cp .env.example .env.local   # then fill in the keys listed in .env.example
 npm run dev                  # http://localhost:3000
 ```
 
@@ -72,10 +90,50 @@ npm run data                 # fetch → checks → backtest → freeze
 src/engine/     fundamental rules, strategy definitions, weights, backtest engine
 src/lib/        shared valuation, rebalance planning, swaps, positions, brand
 src/server/     CoinGecko Pro client, live state, Privy auth/signer, rebalancer
-src/app/        Explore (/), Basket (/b/[id]), Portfolio (/portfolio), Proof (/proof), API routes
+src/app/        Landing (/), Explore (/explore), Basket (/b/[id]), Build (/build), Portfolio (/portfolio), API routes
 src/components/ light-mode UI components
 scripts/        data pipeline, Privy bootstrap, rebalance cron runner
 docs/           methodology, cover-art guidelines, Privy setup
 ```
 
-Data: [CoinGecko](https://www.coingecko.com), [DefiLlama](https://defillama.com). Execution: [Jupiter Ultra](https://jup.ag).
+## Built from Dec 1, 2026
+
+Everything here was built in the Dec 1–15, 2026 hackathon window:
+
+- data-integrity checks and a point-in-time monthly backtest engine (dead tokens included, real swap costs charged, 500 random-basket controls)
+- 7 Solana app fundamental baskets (DefiLlama + CoinGecko)
+- 3 tokenized stock baskets on BackedFi xStocks, ranked on point-in-time SEC EDGAR fundamentals
+- 10 live CoinGecko signal and sector strategies
+- `/build`, a custom strategy builder over Solana apps or tokenized stocks, never mixed
+- non-custodial multi-leg execution through Jupiter Ultra
+- revocable auto-rebalancing through Privy embedded wallets
+- the v8 editorial UI
+
+## How CoinGecko API is used
+
+[Data by CoinGecko API](https://www.coingecko.com/en/api). The Pro key stays server-side.
+
+| Endpoint | Used for |
+|---|---|
+| `/coins/list?include_platform=true` (active and `status=inactive`) | Solana mints for the universe, delisted tokens included |
+| `/coins/markets?category=…` | xStocks, Ondo and Backpack issuer coverage; stablecoin and meme filters; sector strategies |
+| `/coins/{id}/market_chart` | daily price, market cap and volume history: backtests, liquidity floor, xStock price for corporate market cap |
+| `/coins/{id}` | sentiment votes for Crowd Bullish; total and max supply for the data checks |
+| `/simple/price` | live prices for valuation |
+| `/onchain/networks/solana/tokens/{mint}/holders_chart` | holder history for Most Used and issuer history checks |
+| `/onchain/networks/solana/tokens/multi/{mints}` | onchain liquidity and pool reserve checks |
+| `/onchain/networks/solana/trending_pools` | Trending on Solana |
+
+### Other data sources
+
+- **[DefiLlama](https://defillama.com)** (Solana app baskets): daily revenue, fees and holders revenue per Solana protocol from `api.llama.fi/overview/fees/solana`, mapped to CoinGecko ids.
+- **[SEC EDGAR](https://www.sec.gov/edgar/searchedgar/companysearch)** (tokenized stock baskets): XBRL facts from `data.sec.gov/api/xbrl/companyfacts` (10-K and 10-Q revenue, net income and shares), with ticker → CIK from `company_tickers.json`. Each fact is used only from its `filed` date, so backtests never see a number before it was public. Re-fetching needs `SEC_USER_AGENT` (see `.env.example`).
+
+## How Solana is used
+
+- **Wallets:** Solana wallet adapter for installed Wallet Standard wallets (Phantom, Solflare, Backpack), or a Privy embedded wallet.
+- **Balances and mint checks over RPC:** `getTokenAccountsByOwner` across the SPL Token and Token-2022 programs for positions; `getMultipleAccounts` in the data pipeline to read each xStock mint's Token-2022 extensions (`ScaledUiAmountConfig`, permanent delegate, pausable) and freeze authority.
+- **Swaps:** Jupiter Ultra `/order` and `/execute`, with every leg of a buy, update or sell signed together in one wallet approval.
+- **Receipts:** each transaction links to Solscan.
+
+Data: [Data by CoinGecko API](https://www.coingecko.com/en/api), [DefiLlama](https://defillama.com), [SEC EDGAR](https://www.sec.gov/edgar/searchedgar/companysearch). Execution: [Jupiter Ultra](https://jup.ag).

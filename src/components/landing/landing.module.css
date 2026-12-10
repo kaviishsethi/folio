@@ -685,6 +685,8 @@
   line-height: 1.55;
   color: var(--ink-2);
 }
+.chartCaveat a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.chartCaveat a:hover { text-decoration-color: currentColor; }
 
 /* 5. Custody & custom builder --------------------------------------------- */
 

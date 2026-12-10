@@ -2,26 +2,29 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { retWindow } from "@/lib/rebalance-plan";
+import { BASKETS } from "@/engine/baskets";
 import { getLive } from "@/server/live";
 import { BacktestChart } from "@/components/landing/BacktestChart";
 import { LandingTokenIcon } from "@/components/landing/LandingTokenIcon";
 import styles from "@/components/landing/landing.module.css";
 
+const COUNT_WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+const countWord = (n: number) => COUNT_WORDS[n] ?? String(n);
+const SHARE_DESCRIPTION = `${countWord(BASKETS.length)} rules-based Solana baskets, each holding either Solana app tokens (DefiLlama) or tokenized stocks (SEC EDGAR), never both, priced with CoinGecko API data and re-picked every month.`;
+
 export const metadata: Metadata = {
   title: "folio · Rules-based Solana token baskets",
   description:
-    "Non-custodial Solana token baskets built from DefiLlama revenue, protocol fees, and CoinGecko holder data. New picks monthly, rebalanced through Jupiter on your schedule.",
+    "Non-custodial Solana baskets of either app tokens, ranked on DefiLlama revenue and fees, or tokenized stocks, ranked on SEC EDGAR filings, never mixed. Priced with CoinGecko API data, re-picked monthly, rebalanced through Jupiter on your schedule.",
   openGraph: {
     title: "folio · Rules-based Solana token baskets",
-    description:
-      "Seven rules-based Solana baskets built from DefiLlama and CoinGecko data, with new picks every month.",
+    description: SHARE_DESCRIPTION,
     images: ["/covers/dots/money-makers.jpg"],
   },
   twitter: {
     card: "summary_large_image",
     title: "folio · Rules-based Solana token baskets",
-    description:
-      "Seven rules-based Solana baskets built from DefiLlama and CoinGecko data, with new picks every month.",
+    description: SHARE_DESCRIPTION,
     images: ["/covers/dots/money-makers.jpg"],
   },
 };
@@ -93,6 +96,13 @@ export default async function LandingPage() {
   const otherBaskets = basketSummaries
     .filter((b) => b.id !== moneyMakers.id)
     .sort((a, b) => b.yr1 - a.yr1);
+  // The mosaic is a fixed 7-tile, 2-row grid: lead + 6. Stock Money Makers always gets a tile so tokenized stocks
+  // are always shown, in slot 5 when it would otherwise fall off the end.
+  const mosaicOthers = otherBaskets.slice(0, 6);
+  const stockLead = otherBaskets.find((b) => b.id === "stock-money-makers");
+  if (stockLead && !mosaicOthers.includes(stockLead)) {
+    mosaicOthers.splice(4, 1, stockLead);
+  }
 
   const beatSolCount = basketSummaries.filter((b) => b.yr1 > b.solYr1).length;
   const solYr1Pct = moneyMakers.solYr1;
@@ -108,8 +118,8 @@ export default async function LandingPage() {
             </h1>
             <div className={styles.heroRight} data-enter-item="2">
               <p className={styles.heroLead}>
-                Each basket is one public rule on DefiLlama and CoinGecko data, with new picks on the
-                1st of every month. Over the last 12 months,{" "}
+                Each basket is one public rule on Solana apps (DefiLlama) or tokenized stocks (SEC EDGAR),
+                never mixed, priced with CoinGecko data and re-picked on the 1st of every month. Over the last 12 months,{" "}
                 <span className={styles.figure}>
                   {beatSolCount} of {basketSummaries.length}
                 </span>{" "}
@@ -128,7 +138,7 @@ export default async function LandingPage() {
 
           <div className={styles.heroVisual} data-enter-item="3">
             <div className={styles.mosaic}>
-              {[moneyMakers, ...otherBaskets].map((basket, i) => (
+              {[moneyMakers, ...mosaicOthers].map((basket, i) => (
                 <Link
                   key={basket.id}
                   href={`/b/${basket.id}`}
@@ -276,7 +286,15 @@ export default async function LandingPage() {
 
             <div className={styles.chartCaveat}>
               Monthly backtest from DefiLlama revenue and CoinGecko prices, after {swapCostPct}% swap
-              cost on every buy and rebalance.
+              cost on every buy and rebalance.{" "}
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">
+                Data by CoinGecko API
+              </a>{" "}
+              and{" "}
+              <a href="https://defillama.com" target="_blank" rel="noreferrer">
+                DefiLlama
+              </a>
+              .
             </div>
           </div>
         </div>
@@ -375,7 +393,8 @@ export default async function LandingPage() {
             <div className={styles.closingContent}>
               <h2 className={styles.sectionTitle}>Pick a basket</h2>
               <p className={styles.closingLead}>
-                See all seven side by side, with this month&apos;s holdings and the rule behind each.
+                See all {basketSummaries.length} side by side, Solana app baskets and tokenized-stock baskets, with
+                this month&apos;s holdings and the rule behind each.
               </p>
               <div className={styles.actions}>
                 <Link href="/explore" className={styles.btnPrimary}>

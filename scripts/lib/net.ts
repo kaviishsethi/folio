@@ -51,6 +51,9 @@ function cachePath(key: string) {
   return join(CACHE, key.replace(/[^a-zA-Z0-9._/-]/g, "_") + ".json");
 }
 
+/** True if `key` is already in this snapshot (so fetching it makes no network call). */
+export const isCached = (key: string) => existsSync(cachePath(key));
+
 export async function cached<T>(key: string, url: string, cg = false): Promise<T> {
   const p = cachePath(key);
   if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as T;
@@ -64,6 +67,42 @@ export async function cached<T>(key: string, url: string, cg = false): Promise<T
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, JSON.stringify(data));
   return data as T;
+}
+
+// SEC Fair Access: at most 10 requests/s and a declared User-Agent. www.sec.gov
+// (company_tickers.json) rejects any User-Agent without a contact email, and both
+// hosts reject one containing a URL, so set SEC_USER_AGENT="Folio you@example.com".
+const SEC_UA = process.env.SEC_USER_AGENT ?? "Folio/1.0 (kaviishsethi/folio)";
+let lastSec = 0;
+
+/**
+ * Cached SEC EDGAR JSON. `transform` runs before the write, so the snapshot keeps
+ * only what the pipeline uses. 404 caches null; other errors throw uncached.
+ */
+export async function secCached<T>(key: string, url: string, transform?: (raw: unknown) => T): Promise<T | null> {
+  const p = cachePath(key);
+  if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as T | null;
+  let data: T | null = null;
+  for (let attempt = 0; ; attempt++) {
+    const wait = lastSec + 150 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastSec = Date.now();
+    const res = await fetch(url, { headers: { accept: "application/json", "user-agent": SEC_UA } });
+    if (res.ok) {
+      const raw: unknown = await res.json();
+      data = transform ? transform(raw) : (raw as T);
+      break;
+    }
+    if (res.status === 404) break;
+    if ((res.status === 429 || res.status >= 500) && attempt < 5) {
+      await sleep(2000 * (attempt + 1));
+      continue;
+    }
+    throw new Error(`${res.status} ${url} (SEC_USER_AGENT must name you and a contact email)`);
+  }
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(data));
+  return data;
 }
 
 /** Cached Solana JSON-RPC call. */
