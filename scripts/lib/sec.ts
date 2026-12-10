@@ -174,13 +174,22 @@ export function ttmAndYoyAsOf(facts: Span[], asOfIso: string): { ttm: number; en
   return null;
 }
 
+export type StockSplit = { ratio: number; effectiveIso: string };
+
 /** Latest share count known on `asOfIso`, by source priority. Facts under 1M are unscaled (e.g. in millions) and skipped. */
-export function sharesAsOf(trimmed: Trimmed, asOfIso: string): number | null {
+export function sharesAsOf(trimmed: Trimmed, asOfIso: string, split?: StockSplit): number | null {
   for (const [ns, tag] of SHARES_SOURCES) {
     const fs = ((ns === "dei" ? trimmed.dei : trimmed.usGaap)[tag] ?? [])
       .filter((f) => f.filed <= asOfIso && FORM.test(f.form) && f.val >= 1_000_000)
       .sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed));
-    if (fs.length) return fs[0].val;
+    if (fs.length) {
+      const f = fs[0];
+      // Scale pre-split share counts to match post-split CoinGecko prices.
+      if (split && split.ratio >= 1.5 && f.end < split.effectiveIso && f.filed < split.effectiveIso) {
+        return f.val * split.ratio;
+      }
+      return f.val;
+    }
   }
   return null;
 }
@@ -198,7 +207,7 @@ export type SecDaily = {
  * stepping only on filing dates; null before `fromDay`. Null overall when the
  * filer reports no operating revenue (ETFs, commodity trusts).
  */
-export function buildSecDailySeries(trimmed: Trimmed, startMs: number, days: number, fromDay: number): SecDaily | null {
+export function buildSecDailySeries(trimmed: Trimmed, startMs: number, days: number, fromDay: number, split?: StockSplit): SecDaily | null {
   const rev = extractFlow(trimmed, REV_TAGS);
   if (rev.length === 0) return null;
   const ni = extractFlow(trimmed, NI_TAGS);
@@ -225,7 +234,7 @@ export function buildSecDailySeries(trimmed: Trimmed, startMs: number, days: num
       secRevenueYoy: r?.yoy ?? null,
       secNetIncomeTtm: n?.ttm ?? null,
       secFcfTtm: o ? o.ttm - (c?.ttm ?? 0) : null,
-      secShares: sharesAsOf(trimmed, s),
+      secShares: sharesAsOf(trimmed, s, split),
     };
     for (const k of Object.keys(out) as (keyof SecDaily)[]) out[k].fill(row[k], d0, d1);
   });

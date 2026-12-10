@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CACHE, SNAPSHOT, cached, cg, pool, rpcCached, secCached, sha256 } from "./lib/net.ts";
-import { buildSecDailySeries, buildTickerIndex, resolveCommonCik, trimCompanyFacts } from "./lib/sec.ts";
+import { buildSecDailySeries, buildTickerIndex, resolveCommonCik, trimCompanyFacts, type StockSplit } from "./lib/sec.ts";
 import { mean } from "../src/engine/series.ts";
 import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
 
@@ -37,7 +37,7 @@ type Coin = {
 type Holders = { data?: { attributes?: { token_holders_list?: [string, number][] } } };
 type Market = { id: string; symbol: string; name: string };
 type MintExt = { extension: string; state?: { multiplier?: string; newMultiplier?: string; newMultiplierEffectiveTimestamp?: number } };
-type MintAccount = { owner: string; data?: { parsed?: { info?: { freezeAuthority?: string | null; extensions?: MintExt[] } } } } | null;
+type MintAccount = { owner: string; data?: { parsed?: { info?: { decimals?: number; freezeAuthority?: string | null; extensions?: MintExt[] } } } } | null;
 
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const ISSUER = "BackedFi xStocks";
@@ -98,8 +98,8 @@ async function main() {
     return map;
   };
   const revenue = collectDaily(ov, true);
-  const fees = collectDaily(feesOv);
-  const holdersRevenue = collectDaily(holdRevOv);
+  const fees = collectDaily(feesOv, true);
+  const holdersRevenue = collectDaily(holdRevOv, true);
 
   // 2. Solana mints for active and delisted CoinGecko coins.
   const active = await cg<CoinListItem[]>("cg/coins-list-active", "/coins/list?include_platform=true");
@@ -218,6 +218,19 @@ async function main() {
     };
   })).filter((t): t is TokenData => t !== null);
 
+  // Verify SPL decimals onchain for protocol tokens so CoinGecko metadata glitches never corrupt swap amounts.
+  for (let ci = 0; ci * 50 < tokens.length; ci++) {
+    const chunk = tokens.slice(ci * 50, ci * 50 + 50);
+    const res = await rpcCached<{ result?: { value?: MintAccount[] } }>(
+      `rpc/mints-protocol-${ci}`, "getMultipleAccounts", [chunk.map((t) => t.mint), { encoding: "jsonParsed" }],
+    );
+    const accts = res?.result?.value ?? [];
+    chunk.forEach((t, i) => {
+      const dec = accts[i]?.data?.parsed?.info?.decimals;
+      if (typeof dec === "number") t.decimals = dec;
+    });
+  }
+
   // 4. Tokenized stocks: BackedFi xStocks with a Solana mint, active and delisted
   // (delisted ones stay in so the backtest does not only see survivors).
   const appIds = new Set(ids);
@@ -263,7 +276,13 @@ async function main() {
     };
   })).filter((t): t is TokenData => t !== null);
 
-  // Token-2022 mint state today (extensions that can freeze, seize, pause or rescale balances).
+  // Token-2022 mint state today (true onchain decimals + extensions that can freeze, seize, pause or rescale balances).
+  const splitById = new Map<string, StockSplit & { splitDay: number }>();
+  const medianOf = (xs: number[]) => {
+    if (xs.length === 0) return null;
+    const s = xs.slice().sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  };
   for (let ci = 0; ci * 50 < equities.length; ci++) {
     const chunk = equities.slice(ci * 50, ci * 50 + 50);
     const res = await rpcCached<{ result?: { value?: MintAccount[] } }>(
@@ -274,10 +293,14 @@ async function main() {
       const acct = accts[i];
       if (!acct) return;
       const info = acct.data?.parsed?.info;
+      if (typeof info?.decimals === "number") t.decimals = info.decimals;
       const ext = info?.extensions ?? [];
       const sc = ext.find((e) => e.extension === "scaledUiAmountConfig")?.state;
       // A scheduled multiplier change counts once its effective time has passed.
-      const raw = sc && sc.newMultiplierEffectiveTimestamp && sc.newMultiplierEffectiveTimestamp * 1000 <= lastTs ? sc.newMultiplier : sc?.multiplier;
+      const baseMult = Number(sc?.multiplier ?? 1);
+      const effTs = sc?.newMultiplierEffectiveTimestamp ?? 0;
+      const effective = Boolean(effTs && effTs * 1000 <= lastTs);
+      const raw = effective ? sc?.newMultiplier : sc?.multiplier;
       const mult = Number(raw);
       t.token2022 = {
         isToken2022: acct.owner === TOKEN_2022,
@@ -286,6 +309,25 @@ async function main() {
         pausable: ext.some((e) => e.extension === "pausableConfig"),
         scaledUiMultiplier: sc && Number.isFinite(mult) ? mult : null,
       };
+      // Stock split (ratio >= 1.5x vs ~1-3% dividend rescaling): keep prices continuous and scale pre-split SEC shares.
+      if (effective && Number.isFinite(baseMult) && baseMult > 0 && Number.isFinite(mult) && mult / baseMult >= 1.5) {
+        const ratio = mult / baseMult;
+        const splitDay = dayIndex(effTs * 1000, START);
+        const effectiveIso = new Date(effTs * 1000).toISOString().slice(0, 10);
+        splitById.set(t.id, { ratio, effectiveIso, splitDay });
+        const preMed = medianOf(t.price.slice(Math.max(0, splitDay - 14), Math.max(0, splitDay)).filter((v): v is number => v != null && v > 0));
+        const postMed = medianOf(t.price.slice(splitDay + 1, Math.min(days, splitDay + 15)).filter((v): v is number => v != null && v > 0));
+        if (postMed) {
+          // If CoinGecko kept pre-split prices unadjusted (e.g. CRWDX), divide pre-split history by ratio.
+          if (preMed && preMed / postMed > ratio * 0.65) {
+            for (let d = 0; d < splitDay; d++) if (t.price[d] != null) t.price[d] = t.price[d]! / ratio;
+          }
+          // Smooth any unscaled raw-token print glitches within ±10..14 days of the split (e.g. NFLXX).
+          for (let d = Math.max(0, splitDay - 10); d < Math.min(days, splitDay + 15); d++) {
+            if (t.price[d] != null && t.price[d]! / postMed > ratio * 0.65) t.price[d] = t.price[d]! / ratio;
+          }
+        }
+      }
     });
   }
   console.log(`BackedFi xStocks on Solana: ${equities.length} (${equities.filter((t) => t.delisted).length} delisted)`);
@@ -306,7 +348,7 @@ async function main() {
     if (!cik) continue;
     secTried++;
     const facts = await secCached(`sec/facts-${cik}`, `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, trimCompanyFacts);
-    const s = facts ? buildSecDailySeries(facts, START, days, SEC_FROM) : null;
+    const s = facts ? buildSecDailySeries(facts, START, days, SEC_FROM, splitById.get(t.id)) : null;
     if (!s) continue;
     t.secCik = cik;
     Object.assign(t, s);
