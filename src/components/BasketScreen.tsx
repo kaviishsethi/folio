@@ -37,7 +37,7 @@ import { balances, order, runLegs, type Balances, type Leg, type LegResult } fro
 import s from "./BasketDetail.module.css";
 
 type Meta = Record<string, TokenMeta>;
-type MethodMeta = { cost: number; universe: number; snapshot: string };
+type MethodMeta = { cost: number; universe: number; equityUniverse?: number; snapshot: string };
 type Props = { view: BasketView; solPrice: number; meta: Meta; method: MethodMeta };
 type LegState = "idle" | "signing" | "sending" | LegResult;
 type Run = {
@@ -491,6 +491,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
   const firstBuy = Object.keys(book).length === 0;
 
   const fundamental = view.kind === "fundamental";
+  const hasEquities = Boolean(view.hasEquities || view.rows.some((r) => r.assetClass === "equity"));
   const category = fundamental ? "Fundamentals" : view.group === "sector" ? "Sector" : "Live signal";
   const tokenCount = `${view.rows.length} token${view.rows.length === 1 ? "" : "s"}`;
   const cadence = fundamental ? "rebalanced on the 1st" : "re-picked every 15 minutes";
@@ -668,6 +669,15 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                       </div>
                     </dl>
 
+                    {hasEquities && (
+                      <div className={s.notice} role="note">
+                        <b>Non-U.S. persons only · Token-2022 controls</b>
+                        <p>
+                          Holds BackedFi xStocks (Regulation S). Not offered or available to U.S. persons or restricted jurisdictions. Mints retain issuer
+                          freeze authority, permanent delegate, and pause controls.
+                        </p>
+                      </div>
+                    )}
                     <button className="btn ink lg" onClick={buy}>
                       {activeAddress ? `Invest ${usd(amount)}` : `Sign in and invest ${usd(amount)}`}
                     </button>
@@ -716,6 +726,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                 name={r.name}
                 symbol={r.symbol}
                 why={r.receipt}
+                tag={hasEquities ? (r.assetClass === "equity" ? "Tokenized stock" : "Solana app") : undefined}
                 weight={r.weight}
                 held={owned ? heldUsd(r.mint) : null}
               />
@@ -726,6 +737,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                 name="Solana"
                 symbol="SOL"
                 why={`Weight above the ${RULES.cap * 100}% cap, held in SOL`}
+                tag={hasEquities ? "Solana" : undefined}
                 weight={view.sol}
                 held={owned ? heldUsd(SOL_MINT) : null}
               />
@@ -737,7 +749,7 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
               {view.out.map((o, i) => (
                 <span key={o.id}>
                   {i > 0 && "; "}
-                  <b>{o.symbol}</b>, which {o.receipt.replace(/^earns/, "earns")}
+                  <b>{o.symbol}</b> ({o.receipt})
                 </span>
               ))}
               .
@@ -753,7 +765,9 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                   ["Measure", view.sentence],
                   [
                     "Filter",
-                    `${method.universe} Solana app tokens, each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of daily trading volume and ${RULES.minHistoryDays} days of price history.`,
+                    hasEquities
+                      ? `${method.universe} Solana app tokens and ${method.equityUniverse ?? 0} BackedFi xStocks, each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of 30d daily volume and ${RULES.minHistoryDays} days of price history.`
+                      : `${method.universe} Solana app tokens, each needing $${(RULES.minVolume30d / 1e6).toFixed(0)}M+ of daily trading volume and ${RULES.minHistoryDays} days of price history.`,
                   ],
                   [
                     `Keep the top ${RULES.topN}`,
@@ -776,17 +790,36 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
             ))}
           </ol>
           <p className={`lbl ${s.method}`}>
-            {fundamental ? (
+            {fundamental && hasEquities ? (
+              <>
+                Point-in-time backtest net of {(method.cost * 100).toFixed(2)}% per swap (75th-percentile Jupiter cost); delisted tokens go to zero.
+                Tokenized stocks on Solana date from late June 2025, so this backtest starts Oct 2025 (short history — do not extrapolate). 24/7 Solana
+                DEX prices trade when NYSE/NASDAQ are closed; dividends reinvest via Token-2022 ScaledUiAmount; CoinGecko API provides no underlying
+                reference stock price; xStocks mints retain freeze authority, permanent delegate, and pause controls and exclude U.S. persons.{" "}
+              </>
+            ) : fundamental ? (
               <>
                 Point-in-time backtest net of {(method.cost * 100).toFixed(2)}% per swap (75th-percentile Jupiter cost); delisted tokens go to zero.{" "}
                 {view.id === "most-used"
                   ? "CoinGecko holder counts include dust and airdrop wallets and start in late 2024."
                   : "DefiLlama backfills history when it adds apps."}{" "}
-                CoinGecko volume includes centralised exchanges. Data from {view.source}, snapshot {shortDate(method.snapshot)}.
+                CoinGecko volume includes centralised exchanges.{" "}
               </>
             ) : (
-              <>The chart holds today&apos;s mix over the window; it is not a point-in-time backtest. Data from {view.source}.</>
+              <>The chart holds today&apos;s mix over the window; it is not a point-in-time backtest. </>
             )}
+            <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer" className={s.inlineLink}>
+              Data by CoinGecko API
+            </a>
+            {view.source.includes("DefiLlama") && (
+              <>
+                {" "}and{" "}
+                <a href="https://defillama.com" target="_blank" rel="noreferrer" className={s.inlineLink}>
+                  DefiLlama
+                </a>
+              </>
+            )}
+            {fundamental ? `, snapshot ${shortDate(method.snapshot)}.` : "."}
           </p>
           <DotCanvas field={picksScene} className={`dots ${s.art}`} label="Dot drawing of a low sun on the horizon" />
         </div>
@@ -802,7 +835,23 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
   );
 }
 
-function Holding({ image, name, symbol, why, weight, held }: { image: string | null; name: string; symbol: string; why: string; weight: number; held: number | null }) {
+function Holding({
+  image,
+  name,
+  symbol,
+  why,
+  tag,
+  weight,
+  held,
+}: {
+  image: string | null;
+  name: string;
+  symbol: string;
+  why: string;
+  tag?: string;
+  weight: number;
+  held: number | null;
+}) {
   return (
     <li className={s.holding}>
       <TokenAvatar src={image} symbol={symbol} name={name} size={36} />
@@ -810,6 +859,7 @@ function Holding({ image, name, symbol, why, weight, held }: { image: string | n
         <div className={s.nm}>
           <span>{name}</span>
           {symbol.toLowerCase() !== name.toLowerCase() && <span className={s.tk}>{symbol}</span>}
+          {tag && <span className={s.tag}>{tag}</span>}
         </div>
         <div className={s.why}>
           {why.charAt(0).toUpperCase() + why.slice(1)}

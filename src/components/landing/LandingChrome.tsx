@@ -31,8 +31,8 @@ export function LandingFooter() {
     <footer className={styles.foot}>
       <div className={styles.footIn}>
         <span>
-          {BRAND.name} · data from <a href="https://defillama.com" target="_blank" rel="noreferrer">DefiLlama</a> and{" "}
-          <a href="https://www.coingecko.com" target="_blank" rel="noreferrer">CoinGecko</a> as of {shortDate(bf.snapshot)}
+          {BRAND.name} · <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Data by CoinGecko API</a> and{" "}
+          <a href="https://defillama.com" target="_blank" rel="noreferrer">DefiLlama</a> as of {shortDate(bf.snapshot)}
         </span>
         <span>Backtests are simulations after swap costs, not promises.</span>
       </div>

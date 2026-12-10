@@ -23,6 +23,15 @@ export type TokenData = {
   fees?: Series; // USD total user fees earned that day (DefiLlama)
   holdersRevenue?: Series; // USD revenue paid to token holders (buybacks/fee-share, DefiLlama)
   holders: Series; // weekly points (CoinGecko onchain holders_chart)
+  assetClass?: "protocol" | "equity"; // absent = protocol (Solana app token)
+  issuer?: string; // tokenized-stock issuer, e.g. "BackedFi xStocks"
+  token2022?: {
+    isToken2022: boolean;
+    freezeAuthority: boolean;
+    permanentDelegate: boolean;
+    pausable: boolean;
+    scaledUiMultiplier: number | null;
+  };
 };
 
 export type Dataset = {

@@ -1,14 +1,14 @@
 // Step 2: measure swap costs, run every basket's backtest, write data/baskets.json.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CACHE, ROOT, cached } from "./lib/net.ts";
+import { CACHE, ROOT, cached, isCached } from "./lib/net.ts";
 import { BASKETS } from "../src/engine/baskets.ts";
 import { at } from "../src/engine/series.ts";
 import type { Dataset } from "../src/engine/types.ts";
 import {
-  basketPicker, eligible, equalWeightPicker, firstFullMonth, holdSol, maxDrawdown, monthStarts, simulate,
+  basketPicker, eligible, equalWeightPicker, firstFullMonth, holdSol, inUniverse, maxDrawdown, monthStarts, simulate,
 } from "../src/engine/backtest.ts";
-import type { BasketsFile } from "../src/data/schema.ts";
+import type { BasketsFile, LiveFile } from "../src/data/schema.ts";
 import { targetWeights } from "../src/engine/weights.ts";
 import { RULES } from "../src/engine/rules.ts";
 
@@ -29,12 +29,19 @@ const SOL_MINT = "So11111111111111111111111111111111111111112";
 type Order = { outAmount?: string; error?: string };
 const solPrice = at(ds.sol, ds.days - 1, 3)!;
 const lamports = Math.round((1000 / solPrice) * 1e9);
-const live = ds.tokens.filter((t) => eligible(t, lastMonth));
+// Solana app tokens only, so the charged cost stays comparable with earlier snapshots.
+const live = ds.tokens.filter((t) => inUniverse(t, "protocol") && eligible(t, lastMonth));
 const costs: { symbol: string; oneWay: number }[] = [];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// lite-api.jup.ag rate-limits bursts; space out calls that are not cached yet.
+const jup = async (key: string, url: string) => {
+  if (!isCached(key)) await sleep(350);
+  return cached<Order>(key, url);
+};
 for (const t of live) {
-  const there = await cached<Order>(`jup/q/${t.mint}/buy`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${SOL_MINT}&outputMint=${t.mint}&amount=${lamports}`);
+  const there = await jup(`jup/q/${t.mint}/buy`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${SOL_MINT}&outputMint=${t.mint}&amount=${lamports}`);
   if (!there?.outAmount) continue;
-  const back = await cached<Order>(`jup/q/${t.mint}/sell`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${t.mint}&outputMint=${SOL_MINT}&amount=${there.outAmount}`);
+  const back = await jup(`jup/q/${t.mint}/sell`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${t.mint}&outputMint=${SOL_MINT}&amount=${there.outAmount}`);
   if (!back?.outAmount) continue;
   costs.push({ symbol: t.symbol, oneWay: (1 - Number(back.outAmount) / lamports) / 2 });
 }
@@ -51,21 +58,22 @@ const round = (xs: number[]) => xs.map((x) => Math.round(x * 1e4) / 1e4);
 const used = new Set<string>();
 const baskets: BasketsFile["baskets"] = [];
 for (const b of BASKETS) {
+  const universe = b.universe ?? "protocol";
   const pick = basketPicker(ds, b);
-  const from = firstFullMonth(ds, pick, months);
+  const from = firstFullMonth(ds, pick, months, b.requireEquity ?? false);
   if (from == null) {
     console.log(`${b.id}: never fills ${RULES.topN} slots — skipped`);
     continue;
   }
   const run = simulate(ds, pick, months, from, COST);
-  const ew = simulate(ds, equalWeightPicker(ds), months, from, COST);
+  const ew = simulate(ds, equalWeightPicker(ds, universe), months, from, COST);
   const sol = holdSol(ds, from, COST);
   const lastOf = (xs: number[]) => xs[xs.length - 1];
   const rand = rng(42);
   const randomEnds: number[] = [];
   for (let i = 0; i < RANDOM_RUNS; i++) {
     const randomPick = (d: number) => {
-      const pool = ds.tokens.filter((t) => eligible(t, d) && b.metric(t, d));
+      const pool = ds.tokens.filter((t) => inUniverse(t, universe) && eligible(t, d) && b.metric(t, d));
       return { ...targetWeights(pool.map((t) => ({ id: t.id, score: rand(), receipt: "" }))), eligible: pool.length };
     };
     const r = simulate(ds, randomPick, months, from, COST);
@@ -84,7 +92,7 @@ for (const b of BASKETS) {
           const t = ds.tokens.find((x) => x.id === h.id)!;
           if (!eligible(t, r.day)) return { id: h.id, receipt: "below the liquidity floor" };
           const s = b.metric(t, r.day);
-          return { id: h.id, receipt: s ? `${s.receipt} · out of the top ${RULES.topN}` : "no recent data" };
+          return { id: h.id, receipt: s ? `${s.receipt} · out of the top ${RULES.topN}` : "not scored this month (no data or score ≤ 0)" };
         }),
       holdings: r.target.holdings.map((h) => ({ id: h.id, weight: Math.round(h.weight * 1e4) / 1e4, receipt: h.receipt })),
       sol: Math.round(r.target.sol * 1e4) / 1e4,
@@ -109,20 +117,41 @@ for (const b of BASKETS) {
   console.log(`${b.name.padEnd(13)} from ${iso(from)}  basket ${f(s.ret)}  SOL ${f(s.sol)}  equal-weight ${f(s.ew)}  worst drop ${f(s.maxDrawdown)}  turnover/mo ${(s.avgTurnover * 100).toFixed(0)}%  beats ${(s.beatRandom * 100).toFixed(0)}% of random`);
 }
 
-const ewNow = equalWeightPicker(ds)(lastMonth);
+const ewNow = equalWeightPicker(ds, "protocol")(lastMonth);
 for (const h of ewNow?.holdings ?? []) used.add(h.id);
+// Keep metadata for every token already frozen in the live record.
+const livePath = join(ROOT, "data/live.json");
+if (existsSync(livePath)) {
+  const lf: LiveFile = JSON.parse(readFileSync(livePath, "utf8"));
+  for (const m of lf.months) {
+    for (const id of m.equalWeight) used.add(id);
+    for (const b of Object.values(m.baskets)) for (const h of [...b.holdings, ...(b.out ?? [])]) used.add(h.id);
+  }
+}
 const out: BasketsFile = {
   snapshot: ds.snapshot,
   start: ds.start,
   cost: COST,
   costSample: costs.length,
-  universe: ds.tokens.length,
+  universe: ds.tokens.filter((t) => inUniverse(t, "protocol")).length,
+  equityUniverse: ds.tokens.filter((t) => t.assetClass === "equity").length,
   tokens: Object.fromEntries(
-    ds.tokens.filter((t) => used.has(t.id)).map((t) => [t.id, { symbol: t.symbol, name: t.name, mint: t.mint, decimals: t.decimals, image: t.image }]),
+    ds.tokens
+      .filter((t) => used.has(t.id))
+      .map((t) => [
+        t.id,
+        {
+          symbol: t.symbol, name: t.name, mint: t.mint, decimals: t.decimals, image: t.image,
+          ...(t.assetClass ? { assetClass: t.assetClass } : {}),
+          ...(t.issuer ? { issuer: t.issuer } : {}),
+        },
+      ]),
   ),
   baskets,
   equalWeight: { date: iso(lastMonth), ids: (ewNow?.holdings ?? []).map((h) => h.id) },
 };
+const missing = [...used].filter((id) => !out.tokens[id]);
+if (missing.length) throw new Error(`no dataset entry for referenced tokens: ${missing.join(", ")}`);
 writeFileSync(join(ROOT, "data/baskets.json"), JSON.stringify(out));
 const manifest = JSON.parse(readFileSync(join(CACHE, "manifest.json"), "utf8"));
 writeFileSync(join(ROOT, "data/manifest.json"), JSON.stringify({ snapshot: manifest.snapshot, dataset: manifest.dataset, files: Object.keys(manifest.files).length, filesSha256: manifest.files }, null, 1));

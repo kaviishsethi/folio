@@ -2,26 +2,29 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { retWindow } from "@/lib/rebalance-plan";
+import { BASKETS } from "@/engine/baskets";
 import { getLive } from "@/server/live";
 import { BacktestChart } from "@/components/landing/BacktestChart";
 import { LandingTokenIcon } from "@/components/landing/LandingTokenIcon";
 import styles from "@/components/landing/landing.module.css";
 
+const COUNT_WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+const countWord = (n: number) => COUNT_WORDS[n] ?? String(n);
+const SHARE_DESCRIPTION = `${countWord(BASKETS.length)} rules-based Solana baskets of app tokens and tokenized stocks, built from CoinGecko API and DefiLlama data, with new picks every month.`;
+
 export const metadata: Metadata = {
   title: "folio · Rules-based Solana token baskets",
   description:
-    "Non-custodial Solana token baskets built from DefiLlama revenue, protocol fees, and CoinGecko holder data. New picks monthly, rebalanced through Jupiter on your schedule.",
+    "Non-custodial Solana baskets of app tokens and tokenized stocks, built from DefiLlama revenue, protocol fees, and CoinGecko API data. New picks monthly, rebalanced through Jupiter on your schedule.",
   openGraph: {
     title: "folio · Rules-based Solana token baskets",
-    description:
-      "Seven rules-based Solana baskets built from DefiLlama and CoinGecko data, with new picks every month.",
+    description: SHARE_DESCRIPTION,
     images: ["/covers/dots/money-makers.jpg"],
   },
   twitter: {
     card: "summary_large_image",
     title: "folio · Rules-based Solana token baskets",
-    description:
-      "Seven rules-based Solana baskets built from DefiLlama and CoinGecko data, with new picks every month.",
+    description: SHARE_DESCRIPTION,
     images: ["/covers/dots/money-makers.jpg"],
   },
 };
@@ -93,6 +96,14 @@ export default async function LandingPage() {
   const otherBaskets = basketSummaries
     .filter((b) => b.id !== moneyMakers.id)
     .sort((a, b) => b.yr1 - a.yr1);
+  // The mosaic is a fixed 7-tile, 2-row grid: lead + 6. Cross-Market (the only mixed basket) always gets a
+  // tile, in slot 5 when it would otherwise fall off the end.
+  const sortedOthers = otherBaskets;
+  const mosaicOthers = sortedOthers.slice(0, 6);
+  const crossMarket = sortedOthers.find((b) => b.id === "cross-market");
+  if (crossMarket && !mosaicOthers.includes(crossMarket)) {
+    mosaicOthers.splice(4, 1, crossMarket);
+  }
 
   const beatSolCount = basketSummaries.filter((b) => b.yr1 > b.solYr1).length;
   const solYr1Pct = moneyMakers.solYr1;
@@ -128,7 +139,7 @@ export default async function LandingPage() {
 
           <div className={styles.heroVisual} data-enter-item="3">
             <div className={styles.mosaic}>
-              {[moneyMakers, ...otherBaskets].map((basket, i) => (
+              {[moneyMakers, ...mosaicOthers].map((basket, i) => (
                 <Link
                   key={basket.id}
                   href={`/b/${basket.id}`}
@@ -276,7 +287,15 @@ export default async function LandingPage() {
 
             <div className={styles.chartCaveat}>
               Monthly backtest from DefiLlama revenue and CoinGecko prices, after {swapCostPct}% swap
-              cost on every buy and rebalance.
+              cost on every buy and rebalance.{" "}
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">
+                Data by CoinGecko API
+              </a>{" "}
+              and{" "}
+              <a href="https://defillama.com" target="_blank" rel="noreferrer">
+                DefiLlama
+              </a>
+              .
             </div>
           </div>
         </div>
@@ -375,7 +394,8 @@ export default async function LandingPage() {
             <div className={styles.closingContent}>
               <h2 className={styles.sectionTitle}>Pick a basket</h2>
               <p className={styles.closingLead}>
-                See all seven side by side, with this month&apos;s holdings and the rule behind each.
+                See all {basketSummaries.length} side by side, Solana app tokens and tokenized stocks, with this
+                month&apos;s holdings and the rule behind each.
               </p>
               <div className={styles.actions}>
                 <Link href="/explore" className={styles.btnPrimary}>

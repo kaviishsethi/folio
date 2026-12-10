@@ -14,6 +14,10 @@ export type BasketDef = {
   name: string;
   subtitle: string;
   sentence: string; // the formula, in one sentence
+  /** Which tokens it ranks: Solana app tokens only (default) or apps and tokenized stocks. */
+  universe?: "protocol" | "all";
+  /** Backtest starts only once a tokenized stock is eligible. */
+  requireEquity?: boolean;
   /** Score a token on day d using only data known before day d. */
   metric: (t: TokenData, d: number) => Score | null;
 };
@@ -115,6 +119,35 @@ export const BASKETS: BasketDef[] = [
       const fees30 = sum(t.fees, d - 30, d, 1);
       if (!fees30 || fees30 <= 0) return null;
       return { score: fees30, receipt: `${usd(fees30)} 30d fees · ${usd((fees30 * 365) / 30)}/yr run-rate` };
+    },
+  },
+  {
+    id: "cross-market",
+    name: "Cross-Market",
+    subtitle: "Solana apps & tokenized stocks by risk-adjusted momentum",
+    sentence: "90-day price return divided by 90-day annualized volatility across liquid Solana app tokens and tokenized stocks.",
+    universe: "all",
+    requireEquity: true,
+    metric(t, d) {
+      const pNow = at(t.price, d, 3);
+      const pPrev = at(t.price, d - 90, 5);
+      if (pNow == null || pPrev == null || pNow <= 0 || pPrev <= 0) return null;
+      const rets: number[] = [];
+      for (let i = d - 89; i <= d; i++) {
+        const a = t.price[i - 1];
+        const b = t.price[i];
+        if (a != null && b != null && a > 0 && b > 0) rets.push(Math.log(b / a));
+      }
+      if (rets.length < 60) return null;
+      const m = rets.reduce((s, r) => s + r, 0) / rets.length;
+      const sumSq = rets.reduce((s, r) => s + (r - m) ** 2, 0);
+      const annVol = Math.sqrt(sumSq / (rets.length - 1)) * Math.sqrt(365);
+      if (!Number.isFinite(annVol) || annVol < 0.05) return null;
+      const r90 = pNow / pPrev - 1;
+      if (r90 <= 0) return null;
+      const score = r90 / annVol;
+      const tag = t.assetClass === "equity" ? "tokenized stock" : "Solana app";
+      return { score, receipt: `+${Math.round(r90 * 100)}% 90d · ${Math.round(annVol * 100)}% vol (${score.toFixed(2)}×) · ${tag}` };
     },
   },
 ];

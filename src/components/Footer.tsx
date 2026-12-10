@@ -7,8 +7,8 @@ export function Footer() {
     <footer className="footer">
       <div className="footer-in">
         <span>
-          {BRAND.name} · rules-based Solana baskets · data from <a href="https://defillama.com" target="_blank" rel="noreferrer">DefiLlama</a> and{" "}
-          <a href="https://www.coingecko.com" target="_blank" rel="noreferrer">CoinGecko</a> as of {shortDate(bf.snapshot)}
+          {BRAND.name} · rules-based Solana baskets · <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Data by CoinGecko API</a> and{" "}
+          <a href="https://defillama.com" target="_blank" rel="noreferrer">DefiLlama</a> as of {shortDate(bf.snapshot)}
         </span>
         <span>Backtests are simulations after swap costs, not promises. {BRAND.name} never holds your money.</span>
       </div>

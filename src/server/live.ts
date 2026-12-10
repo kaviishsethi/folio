@@ -20,6 +20,8 @@ export type BasketView = {
   id: string;
   kind: "fundamental" | "strategy";
   group?: StrategyGroup;
+  universe?: "protocol" | "all";
+  hasEquities?: boolean; // holds tokenized stocks (Reg S xStocks): drives eligibility + issuer-control disclosures
   cadence: string;
   source: string;
   name: string;
@@ -42,6 +44,7 @@ export type LiveState = {
   solPrice: number;
   cost: number;
   universe: number;
+  equityUniverse: number;
   snapshot: string;
 };
 
@@ -154,16 +157,19 @@ async function computeLive(): Promise<LiveState> {
       });
     });
 
+    const rows: Row[] = cur.holdings.map((h) => ({ ...backtest.tokens[h.id], id: h.id, weight: h.weight, receipt: h.receipt, price: priceNow(h.id) }));
     baskets.push({
       id: def.id,
       kind: "fundamental",
+      universe: def.universe ?? "protocol",
+      hasEquities: def.universe === "all" || rows.some((r) => r.assetClass === "equity"),
       cadence: "Monthly",
-      source: "CoinGecko · DefiLlama",
+      source: def.universe === "all" ? "CoinGecko API" : "CoinGecko · DefiLlama",
       name: def.name,
       subtitle: def.subtitle,
       sentence: def.sentence,
       month: latest.date,
-      rows: cur.holdings.map((h) => ({ ...backtest.tokens[h.id], id: h.id, weight: h.weight, receipt: h.receipt, price: priceNow(h.id) })),
+      rows,
       sol: cur.sol,
       out: (cur.out ?? []).map((o) => ({ id: o.id, symbol: backtest.tokens[o.id]?.symbol ?? o.id, receipt: o.receipt })),
       series,
@@ -186,6 +192,7 @@ async function computeLive(): Promise<LiveState> {
     solPrice: solNow,
     cost: backtest.cost,
     universe: backtest.universe,
+    equityUniverse: backtest.equityUniverse ?? 0,
     snapshot: backtest.snapshot,
   };
 }

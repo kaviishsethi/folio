@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Cover } from "./Cover";
 import { DotCanvas } from "./DotCanvas";
 import { Sparkline } from "./LineChart";
@@ -28,6 +28,7 @@ const FUNDAMENTAL_FILTERS: Filter[] = [
   { label: "Earnings", test: ids("money-makers", "fee-yield", "holder-yield") },
   { label: "Growth", test: ids("rising-fast", "most-used") },
   { label: "Size", test: ids("revenue-leaders", "fee-leaders") },
+  { label: "Stocks & Apps", test: ids("cross-market") },
 ];
 const STRATEGY_FILTERS: Filter[] = [
   { label: "Signals", test: (b) => b.group !== "sector" },
@@ -43,6 +44,12 @@ function versusSol(ret: number | null, sol: number | null) {
   const pts = (ret - sol) * 100;
   return `${Math.abs(pts).toFixed(1)} pts ${pts >= 0 ? "ahead of" : "behind"} SOL`;
 }
+
+const CG_API = (
+  <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">
+    Data by CoinGecko API
+  </a>
+);
 
 const byReturn = (a: ExploreBasket, b: ExploreBasket) => (b.ret ?? -Infinity) - (a.ret ?? -Infinity);
 
@@ -61,8 +68,8 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
           <div className="lbl">
             {count(fundamentals.length)} baskets · picked fresh on the 1st of every month
           </div>
-          <h1 className={s.title}>Baskets built from what Solana apps actually earn.</h1>
-          <p className={s.lead}>Each one is a plain rule run on DefiLlama and CoinGecko data. Pick one, invest in one tap, and it rebalances itself.</p>
+          <h1 className={s.title}>Baskets built from Solana apps and tokenized stocks.</h1>
+          <p className={s.lead}>Each one is a plain rule run on CoinGecko API and DefiLlama data. Pick one, invest in one tap, and it rebalances itself.</p>
           <div className={s.ctas}>
             {lead && (
               <Link href={`/b/${lead.id}`} className="btn ink">
@@ -94,7 +101,16 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
         filters={FUNDAMENTAL_FILTERS}
         window="Last 12 months"
         sort="1Y return"
-        note="Backtests after swap costs over the last 12 months. The dotted line in each sparkline is where the year started."
+        note={
+          <>
+            Backtests after swap costs over the last 12 months. The dotted line in each sparkline is where the year started. Cross-Market&apos;s
+            tokenized-stock history starts Oct 2025. {CG_API} and{" "}
+            <a href="https://defillama.com" target="_blank" rel="noreferrer">
+              DefiLlama
+            </a>
+            .
+          </>
+        }
       />
       {strategies.length > 0 && (
         <Section
@@ -103,14 +119,19 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
           filters={STRATEGY_FILTERS}
           window="Last 30 days"
           sort="30-day return"
-          note="Live CoinGecko signals, re-picked every 15 minutes. Returns are today's mix over the last 30 days, not a point-in-time backtest."
+          note={
+            <>
+              Live CoinGecko signals, re-picked every 15 minutes. Returns are today&apos;s mix over the last 30 days, not a point-in-time backtest.{" "}
+              {CG_API}.
+            </>
+          }
         />
       )}
     </div>
   );
 }
 
-function Section({ title, rows, filters, window, sort, note }: { title: string; rows: ExploreBasket[]; filters: Filter[]; window: string; sort: string; note: string }) {
+function Section({ title, rows, filters, window, sort, note }: { title: string; rows: ExploreBasket[]; filters: Filter[]; window: string; sort: string; note: ReactNode }) {
   const [on, setOn] = useState<string | null>(null);
   const active = filters.find((f) => f.label === on);
   const shown = active ? rows.filter(active.test) : rows;

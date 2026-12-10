@@ -1,6 +1,14 @@
 // Shape of the files the pipeline writes and the app reads.
 
-export type TokenMeta = { symbol: string; name: string; mint: string; decimals: number | null; image: string | null };
+export type TokenMeta = {
+  symbol: string;
+  name: string;
+  mint: string;
+  decimals: number | null;
+  image: string | null;
+  assetClass?: "protocol" | "equity";
+  issuer?: string;
+};
 
 export type MonthHolding = { id: string; weight: number; receipt: string };
 
@@ -18,7 +26,8 @@ export type BasketsFile = {
   start: string;
   cost: number; // one-way swap cost charged in the backtest
   costSample: number;
-  universe: number;
+  universe: number; // Solana app tokens
+  equityUniverse?: number; // tokenized stocks (Cross-Market only)
   tokens: Record<string, TokenMeta>;
   baskets: {
     id: string;

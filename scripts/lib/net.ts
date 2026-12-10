@@ -51,6 +51,9 @@ function cachePath(key: string) {
   return join(CACHE, key.replace(/[^a-zA-Z0-9._/-]/g, "_") + ".json");
 }
 
+/** True if `key` is already in this snapshot (so fetching it makes no network call). */
+export const isCached = (key: string) => existsSync(cachePath(key));
+
 export async function cached<T>(key: string, url: string, cg = false): Promise<T> {
   const p = cachePath(key);
   if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as T;

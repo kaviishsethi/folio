@@ -31,6 +31,8 @@
 .rv { font-size: 20px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .vs { font-size: 13px; line-height: 18px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .note { margin-top: 16px; }
+.note a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.note a:hover { text-decoration-color: currentColor; }
 
 @media (max-width: 1024px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; }

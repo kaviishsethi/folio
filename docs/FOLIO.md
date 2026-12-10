@@ -2,7 +2,7 @@
 
 Crypto baskets built on fundamentals, and each one is tested in public.
 
-Entry for **Long Tail: a CoinGecko API Hackathon on Solana** (Superteam Earn), **Consumer Apps** track. Build window ends **Dec 15, 2026**; winners Dec 22. Written Dec 8, 2026.
+Entry for **Long Tail: a CoinGecko API Hackathon on Solana** (Superteam Earn), [**Trading & Financial Markets** track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data) (moved from Consumer Apps). Build window ends **Dec 15, 2026**; winners Dec 22. Written Dec 8, 2026.
 
 Mockups: [design/screens-a.html](design/screens-a.html), [design/screens-b.html](design/screens-b.html), [design/brand.html](design/brand.html). Every number in them is sample data.
 
@@ -44,14 +44,20 @@ Mockups: [design/screens-a.html](design/screens-a.html), [design/screens-b.html]
 - **The receipt.** Each token row shows the number that earned its place, for example "earns $8 per $100 of token value."
 - **Name:** receipts. (lowercase, cobalt full stop). Kept by the user's choice. Known collision: a Top 30 project called "Receipts" (a social-claims fact-checker) in CoinMarketCap's API hackathon round 1.
 
-### Launch baskets
+### Monthly baskets (shipped)
 
 | Basket | Metric | Data |
 |---|---|---|
-| Money Makers | Revenue ÷ fully diluted value (earns the most per $1 of token) | DefiLlama revenue + CoinGecko price and supply |
-| Rising Fast | Revenue growth, 90 days | DefiLlama revenue history |
-| Most Used | Holder growth, 90 days | CoinGecko `holders_chart` |
-| Shrinkers | Circulating supply change, 90 days (shrinking fastest) | CoinGecko market cap ÷ price |
+| Money Makers | Annualized 30-day revenue ÷ market cap | DefiLlama revenue + CoinGecko `market_chart` |
+| Rising Fast | 90-day revenue growth vs. the prior 90 days ($250k minimum base) | DefiLlama revenue history |
+| Most Used | 90-day holder growth | CoinGecko `holders_chart` |
+| Fee Yield | Annualized 30-day protocol fees ÷ market cap | DefiLlama fees + CoinGecko `market_chart` |
+| Holder Yield | Annualized 30-day holders revenue (buybacks, burns, fee-share) ÷ market cap | DefiLlama holders revenue + CoinGecko `market_chart` |
+| Revenue Giants | 30-day protocol revenue | DefiLlama revenue |
+| Fee Giants | 30-day user fees | DefiLlama fees |
+| Cross-Market | 90-day price return ÷ 90-day annualized volatility across liquid Solana app tokens and BackedFi xStocks | CoinGecko `market_chart` |
+
+Shrinkers failed its data check (one-day supply recounts drive the ranking) and moved to the later list.
 
 Crowd Favorites was cut: CoinGecko sentiment votes have no history, so it cannot be tested.
 
@@ -63,6 +69,26 @@ Crowd Favorites was cut: CoinGecko sentiment votes have no history, so it cannot
   - Its rebalance notes are written by hand.
 - **Glider** (glider.fi): ships "Revenue Tokens" and "Solana App Economy" strategies.
 - **receipts:** a public formula, a public test, and a reason behind every token.
+
+---
+
+## Tokenized stocks: design decision and contract audit (Dec 10, 2026)
+
+Evidence for every number below: [data-checks.md § Tokenized stocks on Solana](data-checks.md#tokenized-stocks-on-solana--cross-market).
+
+- **Decision.** Ship one new mixed monthly basket, **Cross-Market**, ranking the 73 Solana app tokens and 117 BackedFi xStocks together. Equities are not added to the 7 DefiLlama revenue and holder baskets: that keeps their protocol math, their protocol equal-weight benchmark and the frozen picks in `data/live.json` unchanged.
+- **One risk scale.** The score is 90-day return ÷ 90-day annualized volatility. It is unit-free, so high-volatility app tokens and lower-volatility stocks compete on the same scale with no crypto/equity split to tune.
+- **Issuer: BackedFi xStocks.** 106 active + 11 delisted on Solana (delisted kept against survivorship bias). Earliest price 2025-06-27; earliest Solana `holders_chart` 2025-06-23. All 16 currently eligible xStocks route both ways on Jupiter Ultra at $1,000, one-way cost median 0.13%, max 0.19%.
+- **Cut: Ondo Global Markets.** Of the top 30 Solana mints, 14 have $0 DEX pool reserve and 8 have no pool on GeckoTerminal, so CoinGecko's price is not set by Solana trading. NVDAon's price starts 2025-09-02, five months before its Solana holder history (2026-02-02).
+- **Cut: Backpack Securities.** 24 of 50 duplicate xStocks tickers; NVIDIA has 79 days of history, under the 90-day minimum.
+- **First live picks (Dec 2026, `data/live.json`).** RAY 22.7%, AAPLX 18.6%, MPLX 17.9%, SANC 15.8%, TSLAX 15.3%, METAX 9.9%: 3 Solana apps, 3 xStocks.
+- **Liquidity floor.** Folio's $1.0M 30-day average volume floor is unchanged.
+- **Short history.** The backtest starts 2025-10-01, the first month start with an eligible xStock: 15 rebalances, about 14 months, one market regime. It is not stretched and should not be extrapolated.
+- **Price-only distortions.**
+  - 8 of 16 liquid xStocks carry a Token-2022 `ScaledUiAmountConfig` multiplier above 1.0 (1.0028–1.0261). CoinGecko's price and Jupiter's `outAmount` are per raw token, so the series is total return with dividends reinvested; centralised venues quoting the scaled share can diverge.
+  - NVDAx vs NVDAon: weekday median spread 0.09%, weekend median 0.14% (max 8.35%), with weekend volume at 0.38× weekday.
+  - The CoinGecko API has no underlying NYSE/NASDAQ reference price, so tracking error cannot be measured.
+- **Token-2022 controls and eligibility.** All 16 liquid xStocks are Token-2022 mints with a freeze authority, a permanent delegate and a pausable config. xStocks are offered under Regulation S to non-U.S. persons only. Folio states both plainly in the UI and does not work around them.
 
 ---
 
@@ -97,8 +123,8 @@ Crowd Favorites was cut: CoinGecko sentiment votes have no history, so it cannot
 
 ## Hackathon rules that shape the build
 
-- **Judging:** usefulness, CoinGecko data at work, execution (a judge runs it from the README), Solana integration, design and demo. The Consumer lens: could someone new to crypto use it without help?
-- **CoinGecko must be core**, with attribution wherever its data shows. Solana must be used: wallet connect, signing, swaps.
+- **Judging:** usefulness, CoinGecko data at work, execution (a judge runs it from the README), Solana integration, design and demo. The Trading & Financial Markets lens: are the numbers right, and is the risk handled? Showing profits is not required, so losing backtests stay on the proof page as they are.
+- **CoinGecko must be core**, with the attribution "Data by CoinGecko API" linking to https://www.coingecko.com/en/api wherever its data shows. Solana must be used: wallet connect, signing, swaps.
 - **Built from Dec 1.** One project per track (the user has a separate Analytics entry). Never commit API keys; leaked keys or invented results disqualify an entry.
 - **Submission:**
   - live app link

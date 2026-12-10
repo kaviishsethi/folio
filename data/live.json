@@ -281,6 +281,59 @@
        "receipt": "$6.2M 30d fees · $74.9M/yr run-rate · out of the top 6"
       }
      ]
+    },
+    "cross-market": {
+     "holdings": [
+      {
+       "id": "raydium",
+       "weight": 0.2266,
+       "receipt": "+64% 90d · 140% vol (0.46×) · Solana app"
+      },
+      {
+       "id": "apple-xstock",
+       "weight": 0.1856,
+       "receipt": "+9% 90d · 24% vol (0.38×) · tokenized stock"
+      },
+      {
+       "id": "metaplex",
+       "weight": 0.1786,
+       "receipt": "+68% 90d · 187% vol (0.36×) · Solana app"
+      },
+      {
+       "id": "sanctum-2",
+       "weight": 0.158,
+       "receipt": "+68% 90d · 213% vol (0.32×) · Solana app"
+      },
+      {
+       "id": "tesla-xstock",
+       "weight": 0.1526,
+       "receipt": "+16% 90d · 51% vol (0.31×) · tokenized stock"
+      },
+      {
+       "id": "meta-xstock",
+       "weight": 0.0986,
+       "receipt": "+10% 90d · 49% vol (0.20×) · tokenized stock"
+      }
+     ],
+     "sol": 0,
+     "out": [
+      {
+       "id": "ore",
+       "receipt": "+7% 90d · 186% vol (0.04×) · Solana app · out of the top 6"
+      },
+      {
+       "id": "pyth-network",
+       "receipt": "not scored this month (no data or score ≤ 0)"
+      },
+      {
+       "id": "kamino",
+       "receipt": "not scored this month (no data or score ≤ 0)"
+      },
+      {
+       "id": "pump-fun",
+       "receipt": "not scored this month (no data or score ≤ 0)"
+      }
+     ]
     }
    },
    "equalWeight": [

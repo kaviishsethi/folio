@@ -276,6 +276,7 @@ export function customPicker(ds: Dataset, spec: BuilderSpec): Picker {
 
   return (d) => {
     const pool = ds.tokens.filter((t) => {
+      if ((t.assetClass ?? "protocol") !== "protocol") return false; // builder ranks Solana app tokens only
       const f = firstDay(t.price);
       if (f < 0 || f > d - 90) return false;
       if (at(t.price, d, 2) == null) return false;

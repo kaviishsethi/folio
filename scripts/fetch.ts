@@ -2,10 +2,12 @@
 // normalise it into data/cache/<snapshot>/dataset.json (engine input).
 //
 // Universe: every token whose app has Solana revenue tracked by DefiLlama,
-// that CoinGecko lists (active or delisted) with a Solana mint.
+// that CoinGecko lists (active or delisted) with a Solana mint. Plus BackedFi
+// xStocks (tokenized stocks & ETFs on Solana, active and delisted), used only
+// by the Cross-Market basket.
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CACHE, SNAPSHOT, cached, cg, pool, sha256 } from "./lib/net.ts";
+import { CACHE, SNAPSHOT, cached, cg, pool, rpcCached, sha256 } from "./lib/net.ts";
 import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
 
 type Overview = {
@@ -23,6 +25,12 @@ type Coin = {
   market_data?: { total_supply: number | null; max_supply: number | null; circulating_supply: number | null };
 };
 type Holders = { data?: { attributes?: { token_holders_list?: [string, number][] } } };
+type Market = { id: string; symbol: string; name: string };
+type MintExt = { extension: string; state?: { multiplier?: string; newMultiplier?: string; newMultiplierEffectiveTimestamp?: number } };
+type MintAccount = { owner: string; data?: { parsed?: { info?: { freezeAuthority?: string | null; extensions?: MintExt[] } } } } | null;
+
+const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const ISSUER = "BackedFi xStocks";
 
 const START = Date.UTC(2022, 0, 1);
 
@@ -176,8 +184,92 @@ async function main() {
       fees: feesArr,
       holdersRevenue: holdRevArr,
       holders: toArr(hl.map(([t, v]) => [Date.parse(t), v] as [number, number])),
+      assetClass: "protocol",
     };
   })).filter((t): t is TokenData => t !== null);
+
+  // 4. Tokenized stocks: BackedFi xStocks with a Solana mint, active and delisted
+  // (delisted ones stay in so the backtest does not only see survivors).
+  const appIds = new Set(ids);
+  const xActive = await cg<Market[]>("cg/cat-xstocks", "/coins/markets?vs_currency=usd&category=xstocks-ecosystem&order=market_cap_desc&per_page=250&page=1");
+  const xIds = [
+    ...new Set([
+      ...xActive.filter((c) => listed.get(c.id)?.platforms?.solana).map((c) => c.id),
+      ...inactive.filter((c) => (/-xstocks?$/.test(c.id) || /xstock/i.test(c.name)) && c.platforms?.solana).map((c) => c.id),
+    ]),
+  ].filter((id) => !appIds.has(id));
+  const empty = () => new Array<number | null>(days).fill(null);
+  const equities = (await pool(xIds, 8, async (id): Promise<TokenData | null> => {
+    const li = listed.get(id)!;
+    const mint = li.platforms.solana!;
+    const chart = await cg<Chart | null>(`cg/chart/${id}`, `/coins/${id}/market_chart?vs_currency=usd&days=max&interval=daily`);
+    const coin = await cg<Coin | null>(
+      `cg/coin/${id}`,
+      `/coins/${id}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false`,
+    );
+    const holders = await cg<Holders | null>(`cg/holders/${id}`, `/onchain/networks/solana/tokens/${mint}/holders_chart?days=max`);
+    if (!chart?.prices?.length) return null;
+    const hl = holders?.data?.attributes?.token_holders_list ?? [];
+    return {
+      id,
+      symbol: (coin?.symbol ?? li.symbol).toUpperCase(),
+      name: coin?.name ?? li.name,
+      mint,
+      decimals: coin?.detail_platforms?.solana?.decimal_place ?? null,
+      image: coin?.image?.small ?? null,
+      delisted: li.delisted,
+      apps: [],
+      totalSupply: coin?.market_data?.total_supply ?? null,
+      maxSupply: coin?.market_data?.max_supply ?? null,
+      price: despike(toArr(chart.prices)),
+      mcap: despike(toArr(chart.market_caps)),
+      volume: toArr(chart.total_volumes),
+      revenue: empty(),
+      fees: empty(),
+      holdersRevenue: empty(),
+      holders: toArr(hl.map(([t, v]) => [Date.parse(t), v] as [number, number])),
+      assetClass: "equity",
+      issuer: ISSUER,
+    };
+  })).filter((t): t is TokenData => t !== null);
+
+  // Token-2022 mint state today (extensions that can freeze, seize, pause or rescale balances).
+  for (let ci = 0; ci * 50 < equities.length; ci++) {
+    const chunk = equities.slice(ci * 50, ci * 50 + 50);
+    const res = await rpcCached<{ result?: { value?: MintAccount[] } }>(
+      `rpc/mints-xstocks-${ci}`, "getMultipleAccounts", [chunk.map((t) => t.mint), { encoding: "jsonParsed" }],
+    );
+    const accts = res?.result?.value ?? [];
+    chunk.forEach((t, i) => {
+      const acct = accts[i];
+      if (!acct) return;
+      const info = acct.data?.parsed?.info;
+      const ext = info?.extensions ?? [];
+      const sc = ext.find((e) => e.extension === "scaledUiAmountConfig")?.state;
+      // A scheduled multiplier change counts once its effective time has passed.
+      const raw = sc && sc.newMultiplierEffectiveTimestamp && sc.newMultiplierEffectiveTimestamp * 1000 <= lastTs ? sc.newMultiplier : sc?.multiplier;
+      const mult = Number(raw);
+      t.token2022 = {
+        isToken2022: acct.owner === TOKEN_2022,
+        freezeAuthority: Boolean(info?.freezeAuthority),
+        permanentDelegate: ext.some((e) => e.extension === "permanentDelegate"),
+        pausable: ext.some((e) => e.extension === "pausableConfig"),
+        scaledUiMultiplier: sc && Number.isFinite(mult) ? mult : null,
+      };
+    });
+  }
+  console.log(`BackedFi xStocks on Solana: ${equities.length} (${equities.filter((t) => t.delisted).length} delisted)`);
+
+  // Evidence for the issuer choice in checks.ts (Ondo Global Markets, Backpack Securities), cached in this snapshot.
+  const ondo = await cg<Market[]>("cg/cat-ondo", "/coins/markets?vs_currency=usd&category=ondo-tokenized-assets&order=market_cap_desc&per_page=50&page=1");
+  await cg<Market[]>("cg/cat-backpack", "/coins/markets?vs_currency=usd&category=backpack-securities-ecosystem&order=market_cap_desc&per_page=50&page=1");
+  const ondoMints = ondo.map((c) => listed.get(c.id)?.platforms?.solana).filter((m): m is string => !!m).slice(0, 30);
+  if (ondoMints.length) await cg("cg/onchain-ondo-top", `/onchain/networks/solana/tokens/multi/${ondoMints.join(",")}`);
+  const nvdaOn = "nvidia-ondo-tokenized-stock";
+  await cg(`cg/chart/${nvdaOn}`, `/coins/${nvdaOn}/market_chart?vs_currency=usd&days=max&interval=daily`);
+  const nvdaOnMint = listed.get(nvdaOn)?.platforms?.solana;
+  if (nvdaOnMint) await cg(`cg/holders/${nvdaOn}`, `/onchain/networks/solana/tokens/${nvdaOnMint}/holders_chart?days=max`);
+  await cg("cg/chart/nvidia-backpack-securities", "/coins/nvidia-backpack-securities/market_chart?vs_currency=usd&days=max&interval=daily");
 
   const solChart = await cg<Chart>("cg/chart/solana", "/coins/solana/market_chart?vs_currency=usd&days=max&interval=daily");
 
@@ -186,12 +278,12 @@ async function main() {
     start: new Date(START).toISOString().slice(0, 10),
     days,
     sol: toArr(solChart.prices),
-    tokens: tokens.sort((a, b) => a.id.localeCompare(b.id)),
+    tokens: [...tokens, ...equities].sort((a, b) => a.id.localeCompare(b.id)),
   };
   const json = JSON.stringify(dataset);
   writeFileSync(join(CACHE, "dataset.json"), json);
 
-  // 4. Manifest: hash of every raw response, so a run can be reproduced exactly.
+  // 5. Manifest: hash of every raw response, so a run can be reproduced exactly.
   const files: Record<string, string> = {};
   const walk = (dir: string) => {
     for (const f of readdirSync(dir)) {
@@ -205,7 +297,7 @@ async function main() {
     join(CACHE, "manifest.json"),
     JSON.stringify({ snapshot: SNAPSHOT, dataset: sha256(json), files }, null, 1),
   );
-  console.log(`tokens: ${tokens.length}, days: ${days}, dataset ${(json.length / 1e6).toFixed(1)} MB`);
+  console.log(`tokens: ${tokens.length} apps + ${equities.length} xStocks, days: ${days}, dataset ${(json.length / 1e6).toFixed(1)} MB`);
 }
 
 main().catch((e) => {
