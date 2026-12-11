@@ -165,11 +165,11 @@ h3 { font-size: 17px; }
 /* 4. Shell --------------------------------------------------------------- */
 .topbar { position: sticky; top: 0; z-index: 40; height: var(--topbar-h); background: var(--ground); border-bottom: 1px solid var(--line); }
 .topbar-in { height: 100%; max-width: calc(1344px + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter); display: flex; align-items: center; gap: 36px; }
-.topbar-brand { display: inline-flex; align-items: center; gap: 10px; height: 40px; font: 600 20px/1 var(--font-sans); letter-spacing: -0.03em; }
-.topbar-mark { width: 22px; height: 22px; flex: none; }
+.topbar-brand { display: inline-flex; align-items: center; gap: 8px; height: 44px; font: 600 26px/1 var(--font-sans); letter-spacing: -0.05em; }
+.topbar-mark { width: 26px; height: 26px; flex: none; }
 .topbar-back { display: none; }
 .topbar-nav { display: flex; gap: 8px; }
-.nav-tab { padding: 8px 12px; border-radius: var(--radius-control); font: 500 15px/1 var(--font-sans); color: var(--ink-2); transition: background-color 0.15s, color 0.15s; }
+.nav-tab { padding: 12px; border-radius: var(--radius-control); font: 500 14px/1 var(--font-mono); letter-spacing: -0.045em; color: var(--ink-2); transition: background-color 0.15s, color 0.15s; }
 .nav-tab:hover, .nav-tab.on { color: var(--ink); background: var(--fill); }
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .search-field {
@@ -319,11 +319,15 @@ h3 { font-size: 17px; }
   :root { --gutter: 16px; --topbar-h: 56px; }
   h1 { font-size: 26px; line-height: 30px; letter-spacing: -0.03em; }
   .topbar-in { gap: 8px; padding-right: 12px; }
+  .topbar-mark { width: 22px; height: 22px; }
   .topbar-wm { display: none; }
   .topbar-nav { gap: 0; }
-  .nav-tab { padding: 8px; font-size: 14px; }
-  .search-field { width: 40px; padding: 0; justify-content: center; background: none; }
-  .acct { height: 32px; padding: 0 10px; font-size: 13px; max-width: 120px; }
+  .nav-tab { padding: 14px 8px; font: 500 14px/1 var(--font-sans); letter-spacing: -0.015em; }
+  .topbar-right { gap: 6px; }
+  .search-field { flex: none; width: 40px; padding: 0; justify-content: center; background: none; }
+  .acct { height: 36px; padding: 0 10px; font-size: 13px; min-width: 0; max-width: 120px; }
+  .wallet { min-width: 0; }
+  .wallet .acct { max-width: min(120px, 100%); }
   .topbar[data-detail] .topbar-brand, .topbar[data-detail] .topbar-nav { display: none; }
   .topbar[data-detail] .topbar-back { display: inline-flex; margin-left: -10px; }
 
@@ -341,6 +345,13 @@ h3 { font-size: 17px; }
   .cmdk-scrim { padding: 8px; }
   .cmdk { max-height: calc(100dvh - 16px); }
   .cmdk-foot { display: none; }
+}
+
+@media (max-width: 399px) {
+  .topbar-in { gap: 4px; padding-inline: 10px; }
+  .nav-tab { padding-inline: 6px; font-size: 13px; }
+  .topbar-right { gap: 2px; }
+  .acct { padding-inline: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

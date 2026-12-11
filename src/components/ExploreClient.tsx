@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { ArrowUpRight, ChevronDown, SlidersHorizontal } from "lucide-react";
 import { Cover } from "./Cover";
-import { DotCanvas } from "./DotCanvas";
+import { TokenStack } from "./TokenAvatar";
 import { Sparkline } from "./LineChart";
-import { heroScene } from "@/lib/dots";
 import { pct, shortDate } from "@/lib/format";
 import type { BasketUniverse } from "@/engine/types";
 import s from "./ExploreClient.module.css";
@@ -16,6 +16,7 @@ export type ExploreBasket = {
   kind: "fundamental" | "strategy";
   group: "signal" | "sector" | undefined;
   universe?: BasketUniverse;
+  tokens: { id: string; symbol: string; image: string | null }[];
   days: number; // the window `ret`, `solRet` and `spark` cover
   ret: number | null;
   solRet: number | null;
@@ -38,156 +39,144 @@ const STRATEGY_FILTERS: Filter[] = [
   { label: "Sectors", test: (b) => b.group === "sector" },
 ];
 
-const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-const count = (n: number) => WORDS[n] ?? String(n);
+const SORT_OPTIONS = [
+  { value: "", label: "Highest return" },
+  { value: "low", label: "Lowest return" },
+  { value: "name", label: "Name A–Z" },
+];
 
-/** "62.4 pts ahead of SOL" over the same window. */
-function versusSol(ret: number | null, sol: number | null) {
-  if (ret == null || sol == null) return null;
-  const pts = (ret - sol) * 100;
-  return `${Math.abs(pts).toFixed(1)} pts ${pts >= 0 ? "ahead of" : "behind"} SOL`;
+function compare(a: ExploreBasket, b: ExploreBasket, sort: string) {
+  if (sort === "name") return a.name.localeCompare(b.name, "en");
+  if (a.ret == null) return b.ret == null ? 0 : 1;
+  if (b.ret == null) return -1;
+  return sort === "low" ? a.ret - b.ret : b.ret - a.ret;
 }
 
-const CG_API = (
-  <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">
-    Data by CoinGecko API
-  </a>
-);
+// Keep the current selection when returning from a detail page without refetching quotes.
+function updateView(changes: { view?: string; category?: string; sort?: string }) {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  window.history.replaceState(null, "", url);
+}
 
-const byReturn = (a: ExploreBasket, b: ExploreBasket) => (b.ret ?? -Infinity) - (a.ret ?? -Infinity);
+function BacktestSummary({ rows, snapshot }: { rows: ExploreBasket[]; snapshot: string }) {
+  const rated = rows.flatMap(({ ret, solRet }) => ret == null || solRet == null ? [] : [{ ret, solRet }]);
+  const beat = rated.filter(({ ret, solRet }) => ret > solRet).length;
+  return (
+    <p>
+      {rated.length > 0 && <><strong>{beat} of {rated.length} baskets</strong> beat SOL ({pct(rated[0].solRet)}) in the </>}
+      1-year backtest ending <time dateTime={snapshot}>{shortDate(snapshot)}</time>.
+    </p>
+  );
+}
 
 export function ExploreClient({ baskets, snapshot }: { baskets: ExploreBasket[]; snapshot: string }) {
-  const fundamentals = baskets.filter((b) => b.kind === "fundamental").sort(byReturn);
-  const strategies = baskets.filter((b) => b.kind === "strategy").sort(byReturn);
-  const lead = fundamentals.find((b) => b.ret != null) ?? fundamentals[0];
-  const rated = fundamentals.filter((b) => b.ret != null && b.solRet != null);
-  const beat = rated.filter((b) => b.ret! > b.solRet!).length;
-  const sol = rated[0]?.solRet ?? null;
+  const params = useSearchParams();
+  const monthly = baskets.filter((b) => b.kind === "fundamental");
+  const strategies = baskets.filter((b) => b.kind === "strategy");
+  const live = strategies.length > 0 && (params.get("view") === "live" || !monthly.length);
+  const rows = live ? strategies : monthly;
+  const filters = (live ? STRATEGY_FILTERS : FUNDAMENTAL_FILTERS).filter((f) => rows.some(f.test));
+  const active = filters.find((f) => f.label === params.get("category"));
+  const sort = SORT_OPTIONS.find((option) => option.value === params.get("sort")) ?? SORT_OPTIONS[0];
+  const shown = (active ? rows.filter(active.test) : rows).sort((a, b) => compare(a, b, sort.value));
+  const title = live ? "Live strategies" : "Monthly baskets";
 
   return (
     <div className={`wrap ${s.page}`}>
-      <section className={s.hero}>
-        <div>
-          <div className="lbl">
-            {count(fundamentals.length)} baskets · picked fresh on the 1st of every month
-          </div>
-          <h1 className={s.title}>Baskets of Solana apps or tokenized stocks.</h1>
-          <p className={s.lead}>Check the rule, see which tokens qualified and compare the results with SOL. You choose whether to rebalance automatically.</p>
-          <div className={s.ctas}>
-            {lead && (
-              <Link href={`/b/${lead.id}`} className="btn ink">
-                See {lead.name}
-              </Link>
-            )}
-            <Link href="/build" className="btn">
-              Build your own
-            </Link>
-          </div>
-          {rated.length > 0 && sol != null && (
-            <p className={s.proof}>
-              <b>
-                {beat} of {rated.length}
-              </b>{" "}
-              backtests beat SOL in the year through {shortDate(snapshot)}{" "}
-              <span className="dim">
-                · SOL {sol >= 0 ? "rose" : "fell"} {Math.abs(sol * 100).toFixed(1)}%
-              </span>
-            </p>
-          )}
+      <div className={s.banner}>
+        <h1>Explore</h1>
+        {live ? (
+          <p>30-day returns use today’s holdings. Picks refresh every 15 minutes.</p>
+        ) : (
+          <BacktestSummary rows={shown} snapshot={snapshot} />
+        )}
+        <div className={s.views} role="group" aria-label="Basket type">
+          <button type="button" aria-pressed={!live} disabled={!monthly.length} onClick={() => updateView({ view: "", category: "" })}>
+            Monthly baskets <span>{monthly.length}</span>
+          </button>
+          <button type="button" aria-pressed={live} disabled={!strategies.length} onClick={() => updateView({ view: "live", category: "" })}>
+            Live strategies <span>{strategies.length}</span>
+          </button>
         </div>
-        <DotCanvas field={heroScene} className={`dots ${s.art}`} label="Dot drawing: a bare sun in a dense halo with rays, clouds, a ridge and horizon bands" />
-      </section>
+      </div>
 
-      <Section
-        title="Monthly baskets"
-        rows={fundamentals}
-        filters={FUNDAMENTAL_FILTERS}
-        window="Last 12 months"
-        sort="1Y return"
-        note={
-          <>
-            Backtests after swap costs over the last 12 months. The dotted line in each sparkline is where the year started.
-            Tokenized-stock backtests start Oct 2025. {CG_API},{" "}
-            <a href="https://defillama.com" target="_blank" rel="noreferrer">
-              DefiLlama
-            </a>
-            , and{" "}
-            <a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noreferrer">
-              SEC EDGAR
-            </a>
-            .
-          </>
-        }
-      />
-      {strategies.length === 0 ? (
-        <p className="lbl">Live strategies are unavailable. Monthly backtests run through {shortDate(snapshot)}.</p>
-      ) : (
-        <Section
-          title="Live strategies"
-          rows={strategies}
-          filters={STRATEGY_FILTERS}
-          window="Last 30 days"
-          sort="30-day return"
-          note={
-            <>
-              Live CoinGecko signals, re-picked every 15 minutes. Returns are today&apos;s mix over the last 30 days, not a point-in-time backtest.{" "}
-              {CG_API}.
-            </>
-          }
-        />
-      )}
+      <section aria-label={title}>
+        <div className={s.toolbar}>
+          <div className={s.filters} role="group" aria-label={`Filter ${title.toLowerCase()}`}>
+            <button type="button" aria-pressed={!active} onClick={() => updateView({ category: "" })}>All</button>
+            {filters.map((f) => (
+              <button key={f.label} type="button" aria-pressed={active === f} onClick={() => updateView({ category: active === f ? "" : f.label })}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <label className={`${s.picker} ${s.categories}`}>
+            <SlidersHorizontal size={15} aria-hidden />
+            {active?.label ?? "All categories"}
+            <select aria-label="Filter by category" value={active?.label ?? ""} onChange={(e) => updateView({ category: e.target.value })}>
+              <option value="">All categories</option>
+              {filters.map((f) => <option key={f.label}>{f.label}</option>)}
+            </select>
+          </label>
+          <label className={s.picker}>
+            {sort.label}
+            <ChevronDown size={16} aria-hidden />
+            <select aria-label="Sort by" value={sort.value} onChange={(e) => updateView({ sort: e.target.value })}>
+              {SORT_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="sr" role="status">{shown.length} {title.toLowerCase()} {active && `in ${active.label}`}</p>
+        {shown.length ? (
+          <ul className={s.gallery}>
+            {shown.map((b, i) => (
+              <li key={b.id}>
+                <BasketLink basket={b} eager={i < 5} />
+              </li>
+            ))}
+          </ul>
+        ) : <p role="status">Basket data is temporarily unavailable.</p>}
+
+        <div className={s.notes}>
+          <p>
+            {live
+              ? "This comparison holds the current mix fixed for all 30 days. It doesn’t track previous picks."
+              : "New picks arrive on the first of each month. You choose when to rebalance. Backtests include swap costs."}
+            {" "}The dotted line marks the starting value.
+          </p>
+          {!strategies.length && <p>Live strategies are temporarily unavailable.</p>}
+          <Link href="/build">Build your own <ArrowUpRight size={16} aria-hidden /></Link>
+        </div>
+      </section>
     </div>
   );
 }
 
-function Section({ title, rows, filters, window, sort, note }: { title: string; rows: ExploreBasket[]; filters: Filter[]; window: string; sort: string; note: ReactNode }) {
-  const [on, setOn] = useState<string | null>(null);
-  const active = filters.find((f) => f.label === on);
-  const shown = active ? rows.filter(active.test) : rows;
-  const tabs = filters.filter((f) => rows.some(f.test));
+function BasketLink({ basket: b, eager }: { basket: ExploreBasket; eager: boolean }) {
+  const spread = b.ret != null && b.solRet != null ? (b.ret - b.solRet) * 100 : null;
   return (
-    <section className={s.section} aria-label={title}>
-      <h2 className={s.h2}>{title}</h2>
-      <div className={s.bar}>
-        <div className="chips" role="group" aria-label={`Filter ${title.toLowerCase()}`}>
-          <button type="button" className="chip" aria-pressed={!active} onClick={() => setOn(null)}>
-            All {rows.length}
-          </button>
-          {tabs.map((f) => (
-            <button key={f.label} type="button" className="chip" aria-pressed={active === f} onClick={() => setOn(active === f ? null : f.label)}>
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <div className={`lbl ${s.cols}`}>
-          <span>{window}</span>
-          <span>{sort} ↓</span>
-        </div>
+    <Link href={`/b/${b.id}`} className={s.basket} aria-labelledby={`title-${b.id}`} aria-describedby={`rule-${b.id} return-${b.id}`}>
+      <div className={s.art} title={b.tokens.map((t) => t.symbol).join(", ")}>
+        <Cover id={b.id} kind={b.kind} width={384} eager={eager} className={s.cover} />
+        <TokenStack tokens={b.tokens} max={6} size={22} />
       </div>
-      <div className={s.rows}>
-        {shown.map((b, i) => (
-          <BasketRow key={b.id} b={b} eager={i < 4} />
-        ))}
+      <h2 id={`title-${b.id}`}>{b.name}<ArrowUpRight size={18} aria-hidden /></h2>
+      <p id={`rule-${b.id}`} className={s.rule}>{b.subtitle}</p>
+      <div id={`return-${b.id}`} className={s.performance}>
+        <div>
+          <span className={s.value}>
+            {b.ret == null ? "—" : pct(b.ret)} <small>{b.days === 365 ? "1Y" : "30D"}</small>
+          </span>
+          {b.ret == null ? <span>Incomplete history</span> : spread != null && (
+            <span>{spread >= 0 ? "+" : "−"}{Math.abs(spread).toFixed(1)} pts vs SOL</span>
+          )}
+        </div>
+        {b.ret != null && <Sparkline points={b.spark} className={s.spark} />}
       </div>
-      <p className={`lbl ${s.note}`}>{note}</p>
-    </section>
-  );
-}
-
-function BasketRow({ b, eager }: { b: ExploreBasket; eager: boolean }) {
-  const vs = versusSol(b.ret, b.solRet);
-  return (
-    <Link href={`/b/${b.id}`} className={s.row}>
-      <Cover id={b.id} kind={b.kind} eager={eager} />
-      <span className={s.text}>
-        <span className={s.name}>{b.name}</span>
-        <span className={s.sub}>{b.subtitle}</span>
-      </span>
-      <Sparkline points={b.spark} className={s.spark} />
-      <span className={s.ret}>
-        <span className={s.rv}>{b.ret == null ? "—" : pct(b.ret)}</span>
-        <span className={s.vs}>{b.ret == null ? "Incomplete history" : (vs ?? "")}</span>
-      </span>
     </Link>
   );
 }

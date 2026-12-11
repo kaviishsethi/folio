@@ -1,426 +1,242 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { monthYear } from "@/lib/format";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { pct, shortDate, usd, weightPct } from "@/lib/format";
 import { retWindow } from "@/lib/rebalance-plan";
-import { BASKETS } from "@/engine/baskets";
-import { monthlyBaskets } from "@/server/live";
+import { RULES } from "@/engine/rules";
+import { monthlyBaskets, type BasketView } from "@/server/live";
 import { BacktestChart } from "@/components/landing/BacktestChart";
+import { BasketIllustration } from "@/components/landing/BasketIllustration";
+import { BasketShelf } from "@/components/landing/BasketShelf";
 import { LandingTokenIcon } from "@/components/landing/LandingTokenIcon";
 import styles from "@/components/landing/landing.module.css";
 
-const COUNT_WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
-const countWord = (n: number) => COUNT_WORDS[n] ?? String(n);
-const SHARE_DESCRIPTION = `${countWord(BASKETS.length)} rules-based Solana baskets, each holding either Solana app tokens (DefiLlama) or tokenized stocks (SEC EDGAR), never both, priced with CoinGecko API data and re-picked every month.`;
+const title = "folio · Rules-based Solana token baskets";
+const description =
+  "Compare baskets of Solana app tokens or tokenized stocks. See the rule, monthly picks and backtest for each basket. Hold the tokens in your own wallet.";
+const images = ["/covers/dots/money-makers.jpg"];
 
 export const metadata: Metadata = {
-  title: "folio · Rules-based Solana token baskets",
-  description:
-    "Non-custodial Solana baskets of either app tokens, ranked on DefiLlama revenue and fees, or tokenized stocks, ranked on SEC EDGAR filings, never mixed. Priced with CoinGecko API data, re-picked monthly, rebalanced through Jupiter on your schedule.",
-  openGraph: {
-    title: "folio · Rules-based Solana token baskets",
-    description: SHARE_DESCRIPTION,
-    images: ["/covers/dots/money-makers.jpg"],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "folio · Rules-based Solana token baskets",
-    description: SHARE_DESCRIPTION,
-    images: ["/covers/dots/money-makers.jpg"],
-  },
+  title,
+  description,
+  openGraph: { title, description, images },
+  twitter: { card: "summary_large_image", title, description, images },
 };
 
-function fmtSignedPct(value: number): string {
-  const abs = Math.abs(value).toFixed(1);
-  return value >= 0 ? `+${abs}%` : `−${abs}%`;
+function TokenStack({ basket, size }: { basket: BasketView; size: number }) {
+  return (
+    <span className={styles.tokenStack}>
+      {basket.rows.map((token) => (
+        <LandingTokenIcon key={token.id} src={token.image} symbol={token.symbol} name={token.name} size={size} />
+      ))}
+    </span>
+  );
 }
 
-function fmtSignedPts(value: number): string {
-  const abs = Math.abs(value).toFixed(1);
-  return value >= 0 ? `+${abs} pts vs SOL` : `−${abs} pts vs SOL`;
+function Actions() {
+  return (
+    <div className={styles.actions}>
+      <Link href="/explore" className={styles.primary}>Explore baskets <ArrowRight size={17} aria-hidden /></Link>
+      <Link href="/build" className={styles.secondary}>Build your own</Link>
+    </div>
+  );
 }
 
-function fmtUsd(value: number): string {
-  return `$${value.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+function Hero({ example }: { example?: BasketView }) {
+  return (
+    <section className={styles.hero} id="hero" data-enter="">
+      <div className={styles.heroPanel}>
+        <h1 className={styles.heroTitle}>Rules-based baskets<br />on Solana.</h1>
+        <figure className={styles.diagram}>
+          <BasketIllustration />
+          {example && (
+            <>
+              <div className={styles.rule}>
+                <div><span className={styles.tag}>Selection rule</span>Revenue / market cap</div>
+                <div><span className={styles.tag}>New picks</span>{example.cadence}</div>
+              </div>
+              <Link href={`/b/${example.id}`} className={styles.sample}>
+                <span>{example.name} <ArrowUpRight size={17} aria-hidden /></span>
+                <TokenStack basket={example} size={28} />
+              </Link>
+            </>
+          )}
+        </figure>
+        <div className={styles.heroIntro}>
+          <p>Choose a basket of Solana app tokens or tokenized&nbsp;stocks. One public rule picks up to {RULES.topN} tokens each month.</p>
+          <Actions />
+        </div>
+      </div>
+    </section>
+  );
 }
 
-function fmtMonthDate(iso: string): string {
-  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+function Catalog({ baskets, cost, snapshot }: { baskets: BasketView[]; cost: string; snapshot: string }) {
+  const ranked = baskets.map((basket) => {
+    const benchmark = basket.series.map(({ t, sol }) => ({ t, v: sol ?? NaN }));
+    const ret = retWindow(basket.series, 365, true);
+    const sol = retWindow(benchmark, 365, true);
+    const spread = ret != null && sol != null ? (ret - sol) * 100 : null;
+    return { basket, ret, sol, spread };
+  }).sort((a, b) => (b.ret ?? -Infinity) - (a.ret ?? -Infinity));
+  const rated = ranked.filter(({ spread }) => spread != null);
+  const beat = rated.filter(({ spread }) => spread != null && spread > 0).length;
+  const sol = rated[0]?.sol;
+
+  return (
+    <section className={styles.section} id="baskets">
+      <div className={styles.wrap}>
+        <div className={styles.catalogHead}>
+          <h2>Compare the baskets</h2>
+          <p>
+            {sol != null && `${beat} of ${rated.length} baskets beat SOL in the one-year backtest ending ${shortDate(snapshot)}. SOL returned ${pct(sol)}. `}
+            Returns include a {cost} swap cost per trade.
+          </p>
+        </div>
+        <BasketShelf>
+          {ranked.map(({ basket, ret, spread }) => (
+            <li key={basket.id}>
+              <Link className={styles.basket} href={`/b/${basket.id}`}>
+                <div className={styles.cover}>
+                  <Image src={`/covers/dots/${basket.id}.jpg`} alt="" fill sizes="(max-width: 640px) 84vw, (max-width: 960px) 44vw, 400px" />
+                </div>
+                <h3>{basket.name}<ArrowUpRight size={20} aria-hidden /></h3>
+                <p>{basket.subtitle}</p>
+                <div className={styles.basketStats}>
+                  <TokenStack basket={basket} size={23} />
+                  <div>
+                    <strong>{ret == null ? "Under 1Y" : pct(ret)}</strong>
+                    {spread != null && <span>{spread >= 0 ? "+" : "−"}{Math.abs(spread).toFixed(1)} pts vs SOL</span>}
+                  </div>
+                </div>
+              </Link>
+            </li>
+          ))}
+        </BasketShelf>
+      </div>
+    </section>
+  );
 }
 
-const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+function Picks({ basket }: { basket: BasketView }) {
+  return (
+    <section className={`${styles.section} ${styles.picks}`} id="how-it-works">
+      <div className={`${styles.wrap} ${styles.split}`}>
+        <div className={styles.story}>
+          <h2>What gets into a basket?</h2>
+          <p>{basket.name} ranks Solana apps by revenue per dollar of market cap. It converts the last 30 days of app revenue to a yearly rate.</p>
+          <p>The basket holds up to {RULES.topN} qualifying tokens, with a {weightPct(RULES.cap)} limit per token. Any unallocated share stays in SOL.</p>
+          <Link className={styles.textLink} href={`/b/${basket.id}`}>View {basket.name} <ArrowUpRight size={17} aria-hidden /></Link>
+        </div>
+        <div className={styles.ledger}>
+          <div className={styles.ledgerHead}>
+            <h3>{basket.name}</h3>
+            <time dateTime={basket.month}>{shortDate(basket.month)}</time>
+          </div>
+          <ul aria-label="Monthly holdings and weights">
+            {basket.rows.map((token) => (
+              <li key={token.id}>
+                <LandingTokenIcon src={token.image} symbol={token.symbol} size={32} decorative />
+                <div>
+                  <strong>{token.symbol}</strong> <span>{token.name !== token.symbol && token.name}</span>
+                  <p>{token.receipt}</p>
+                </div>
+                <span className={styles.weight}>{(token.weight * 100).toFixed(1)}%</span>
+              </li>
+            ))}
+            {basket.sol > 0 && <li>Unallocated SOL <span className={styles.weight}>{(basket.sol * 100).toFixed(1)}%</span></li>}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Performance({ basket, cost }: { basket: BasketView; cost: string }) {
+  const { series, name } = basket;
+  const benchmark = series.flatMap(({ sol }) => sol != null && Number.isFinite(sol) ? [sol * 100] : []);
+  if (series.length < 2 || benchmark.length !== series.length) {
+    return <p className={styles.wrap} id="backtest">The {name} backtest is currently unavailable.</p>;
+  }
+  const from = new Date(series[0].t).toISOString().slice(0, 10);
+  const to = new Date(series[series.length - 1].t).toISOString().slice(0, 10);
+  // Both published series start at one dollar less the modeled entry cost.
+  const values = series.map((p) => p.v * 100);
+
+  return (
+    <section className={styles.section} id="backtest">
+      <div className={styles.wrap}>
+        <div className={styles.chartHead}>
+          <div>
+            <h2>{name} vs SOL</h2>
+            <p>Backtest of $100 from {shortDate(from)} to {shortDate(to)}</p>
+          </div>
+          <div className={styles.legend}>
+            <div><span><i className={styles.swatchBasket} />{name}</span>{usd(values[values.length - 1])}</div>
+            <div><span><i className={styles.swatchSol} />SOL</span>{usd(benchmark[benchmark.length - 1])}</div>
+          </div>
+        </div>
+        <BacktestChart series={{ from, to, basketLabel: name, solLabel: "SOL", basket: values, sol: benchmark }} />
+        <p className={styles.caveat}>Simulated using DefiLlama revenue and CoinGecko prices, with a {cost} swap cost on each purchase and rebalance.</p>
+      </div>
+    </section>
+  );
+}
 
 export default function LandingPage() {
-  const live = monthlyBaskets();
-  const swapCostPct = (live.cost * 100).toFixed(2);
-
-  const basketSummaries = live.baskets
-    .filter((b) => b.kind === "fundamental" && b.series.length > 1)
-    .map((b) => {
-      const first = b.series[0];
-      const last = b.series[b.series.length - 1];
-      const sol = b.series.map((p) => ({ t: p.t, v: p.sol ?? NaN }));
-      const r1 = retWindow(b.series, 365, true);
-      const solR1 = sol.length === b.series.length ? retWindow(sol, 365, true) : null;
-      const yr1 = r1 == null ? null : r1 * 100;
-      const solYr1 = solR1 == null ? null : solR1 * 100;
-      // Series start at $1 less the entry swap cost, so $100 in is simply v × 100.
-      const usd = (v: number) => v * 100;
-      return {
-        id: b.id,
-        name: b.name,
-        subtitle: b.subtitle,
-        from: isoDay(first.t),
-        to: isoDay(last.t),
-        rebalanceDate: b.month,
-        yr1,
-        solYr1,
-        spreadPts: yr1 != null && solYr1 != null ? yr1 - solYr1 : null,
-        endUsd: usd(last.v),
-        solEndUsd: usd(last.sol ?? NaN),
-        navUsd: b.series.map((p) => usd(p.v)),
-        solUsd: b.series.map((p) => usd(p.sol ?? NaN)),
-        holdings: b.rows.map((r) => ({ id: r.id, symbol: r.symbol, name: r.name, image: r.image, weight: r.weight, receipt: r.receipt })),
-        cover: `/covers/dots/${b.id}.jpg`,
-      };
-    });
-
-  const moneyMakers =
-    basketSummaries.find((b) => b.id === "money-makers") ?? basketSummaries[0];
-  if (!moneyMakers) {
-    return (
-      <main className={styles.page}>
-        <section className={styles.section}>
-          <div className={styles.wrap}>
-            <h1 className={styles.heroTitle}>Rules-based baskets on Solana.</h1>
-            <p className={styles.heroLead}>Live basket data is refreshing. Open the app to compare strategies.</p>
-            <div className={styles.actions}>
-              <Link href="/explore" className={styles.btnPrimary}>Compare the baskets</Link>
-              <Link href="/build" className={styles.btnSecondary}>Build your own</Link>
-            </div>
-          </div>
-        </section>
-      </main>
-    );
-  }
-  const otherBaskets = basketSummaries
-    .filter((b) => b.id !== moneyMakers.id)
-    .sort((a, b) => (b.yr1 ?? -Infinity) - (a.yr1 ?? -Infinity));
-  // The mosaic is a fixed 7-tile, 2-row grid: lead + 6. Stock Money Makers always gets a tile so tokenized stocks
-  // are always shown, in slot 5 when it would otherwise fall off the end.
-  const mosaicOthers = otherBaskets.slice(0, 6);
-  const stockLead = otherBaskets.find((b) => b.id === "stock-money-makers");
-  if (stockLead && !mosaicOthers.includes(stockLead)) {
-    mosaicOthers.splice(4, 1, stockLead);
-  }
-
-  const rated = basketSummaries.filter((b) => b.yr1 != null && b.solYr1 != null);
-  const beatSolCount = rated.filter((b) => b.yr1! > b.solYr1!).length;
-  const solYr1Pct = rated[0]?.solYr1 ?? moneyMakers.solYr1;
+  const { baskets, cost, snapshot } = monthlyBaskets();
+  const example = baskets.find((b) => b.id === "money-makers");
+  const swapCost = `${(cost * 100).toFixed(2)}%`;
 
   return (
     <main className={styles.page}>
-      {/* 1. Hero */}
-      <section className={styles.hero} id="hero" data-enter="">
-        <div className={`${styles.wrap} ${styles.heroWrap}`}>
-          <div className={styles.heroTop}>
-            <h1 className={styles.heroTitle} data-enter-item="1">
-              Rules-based baskets on Solana.
-            </h1>
-            <div className={styles.heroRight} data-enter-item="2">
-              <p className={styles.heroLead}>
-                Compare Solana apps and tokenized stocks in separate baskets. Each follows a public rule. In the year through {fmtMonthDate(moneyMakers.to)},{" "}
-                <span className={styles.figure}>
-                  {beatSolCount} of {rated.length}
-                </span>{" "}
-                beat SOL in backtests.
-              </p>
-              <div className={styles.actions}>
-                <Link href="/explore" className={styles.btnPrimary}>
-                  Compare the baskets
-                </Link>
-                <Link href="/build" className={styles.btnSecondary}>
-                  Build your own
-                </Link>
-              </div>
-            </div>
+      <Hero example={example} />
+      {baskets.length ? (
+        <Catalog baskets={baskets} cost={swapCost} snapshot={snapshot} />
+      ) : (
+        <p id="baskets" className={styles.wrap}>Basket data is refreshing. <Link href="/explore">Check the app for updates.</Link></p>
+      )}
+      {example ? (
+        <>
+          <Picks basket={example} />
+          <Performance basket={example} cost={swapCost} />
+        </>
+      ) : (
+        <section className={styles.section} id="how-it-works">
+          <div className={styles.wrap}>
+            <h2>How the baskets work</h2>
+            <p>Each month a public rule selects up to {RULES.topN} qualifying tokens.</p>
+            <p id="backtest">Money Makers holdings and its backtest are currently unavailable.</p>
           </div>
-
-          <div className={styles.heroVisual} data-enter-item="3">
-            <div className={styles.mosaic}>
-              {[moneyMakers, ...mosaicOthers].map((basket, i) => (
-                <Link
-                  key={basket.id}
-                  href={`/b/${basket.id}`}
-                  className={i === 0 ? `${styles.tile} ${styles.tileLead}` : styles.tile}
-                >
-                  <Image
-                    src={basket.cover}
-                    alt=""
-                    fill
-                    priority={i < 3}
-                    sizes={i === 0 ? "(max-width: 1024px) 100vw, 540px" : "(max-width: 1024px) 50vw, 270px"}
-                    className={styles.tileImg}
-                  />
-                  <span className={styles.tileLabel}>
-                    <span className={styles.tileRow}>
-                      <span className={styles.tileName}>{basket.name}</span>
-                      <span className={styles.tileRet}>{basket.yr1 == null ? "New" : fmtSignedPct(basket.yr1)}</span>
-                    </span>
-                    <span className={`${styles.tileRow} ${styles.tileMeta}`}>
-                      <span className={styles.tokenStack} aria-label="Current holdings">
-                        {basket.holdings.map((t) => (
-                          <LandingTokenIcon key={t.id} src={t.image} symbol={t.symbol} name={t.name} size={18} />
-                        ))}
-                      </span>
-                      <span className={styles.tileVs}>{basket.spreadPts == null ? "Under 1Y" : fmtSignedPts(basket.spreadPts)}</span>
-                    </span>
-                  </span>
-                </Link>
-              ))}
-            </div>
-            <p className={styles.mosaicNote}>
-              12-month backtest returns to {fmtMonthDate(moneyMakers.to)}, after {swapCostPct}% swap
-              cost per trade. SOL returned {solYr1Pct == null ? "—" : fmtSignedPct(solYr1Pct)}.
-            </p>
+        </section>
+      )}
+      <section className={styles.custody} id="custody">
+        <div className={`${styles.wrap} ${styles.split}`}>
+          <div className={styles.story}>
+            <h2>You hold the tokens.</h2>
+            <p>Connect your Solana wallet or create one in folio. Swaps go through Jupiter, and the tokens go straight to your address. There’s no folio platform fee.</p>
+          </div>
+          <div className={styles.faq}>
+            <details open>
+              <summary>Who controls the keys?</summary>
+              <p>You do. If you create an embedded wallet in folio, you can export its private key from the account menu.</p>
+            </details>
+            <details>
+              <summary>How do I rebalance?</summary>
+              <p>Review the new picks each month and approve the trades yourself. With an embedded wallet, you can also turn on automatic rebalancing and switch it off at any time.</p>
+            </details>
+            <details>
+              <summary>How do I sell?</summary>
+              <p>Sell to USDC or SOL from your portfolio. Each swap depends on available liquidity and can settle separately.</p>
+            </details>
           </div>
         </div>
       </section>
-
-      {/* 2. How it works + Money Makers holdings ledger */}
-      <section className={styles.section} id="how-it-works">
+      <section className={styles.closing} id="start">
         <div className={styles.wrap}>
-          <div className={styles.sectionHead}>
-            <h2 className={styles.sectionTitle}>How each basket runs</h2>
-            <p className={styles.sectionLead}>
-              Each month the rule picks up to six tokens. Review the changes yourself or enable automatic rebalancing for an embedded wallet.
-            </p>
-          </div>
-
-          <div className={styles.receiptPanel}>
-            <div className={styles.receiptHead}>
-              <h3 className={styles.subHeading}>
-                Money Makers picks for {fmtMonthDate(moneyMakers.rebalanceDate)}
-              </h3>
-              <span className={styles.receiptMeta}>
-                Top 6 by annualized 30-day revenue per $100 of market cap · 25% cap
-              </span>
-            </div>
-            <ul className={styles.receiptList}>
-              {moneyMakers.holdings.map((h) => {
-                const weightPct = (h.weight * 100).toFixed(1);
-                const barWidth = Math.min(100, (h.weight / 0.25) * 100);
-                return (
-                  <li key={h.id} className={styles.receiptRow}>
-                    <span className={styles.receiptToken}>
-                      <LandingTokenIcon
-                        src={h.image}
-                        symbol={h.symbol}
-                        name={h.name}
-                        size={24}
-                        decorative
-                      />
-                      <span className={styles.receiptSymbol}>{h.symbol}</span>
-                      <span className={styles.receiptName}>{h.name}</span>
-                    </span>
-                    <span className={styles.receiptMetric}>{h.receipt}</span>
-                    <span className={styles.receiptBarTrack} aria-hidden="true">
-                      <span
-                        className={styles.receiptBarFill}
-                        style={{ width: `${barWidth.toFixed(1)}%` }}
-                      />
-                    </span>
-                    <span className={styles.receiptWeight}>{weightPct}%</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Backtest chart: Money Makers vs SOL since May 2024 */}
-      <section className={styles.section} id="backtest">
-        <div className={styles.wrap}>
-          <div className={styles.sectionHead}>
-            <h2 className={styles.sectionTitle}>Money Makers vs SOL since {monthYear(moneyMakers.from)}</h2>
-          </div>
-
-          <div className={styles.chartCard}>
-            <div className={styles.chartLegend}>
-              <div className={styles.chartSeriesGroup}>
-                <div className={styles.chartMetric}>
-                  <span className={styles.chartSeriesName}>
-                    <span className={styles.swatchBasket} aria-hidden="true" />
-                    Money Makers backtest
-                  </span>
-                  <div className={styles.chartValueRow}>
-                    <span className={styles.chartBigNum}>{fmtUsd(moneyMakers.endUsd)}</span>
-                    <span className={styles.chartSubNum}>
-                      {moneyMakers.yr1 == null ? "—" : fmtSignedPct(moneyMakers.yr1)} last 12m
-                    </span>
-                  </div>
-                </div>
-
-                <div className={styles.chartMetric}>
-                  <span className={styles.chartSeriesName}>
-                    <span className={styles.swatchSol} aria-hidden="true" />
-                    SOL benchmark
-                  </span>
-                  <div className={styles.chartValueRow}>
-                    <span className={styles.chartBigNum}>{fmtUsd(moneyMakers.solEndUsd)}</span>
-                    <span className={styles.chartSubNum}>
-                      {moneyMakers.solYr1 == null ? "—" : fmtSignedPct(moneyMakers.solYr1)} last 12m
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <span className={styles.chartRangeNote}>
-                {fmtMonthDate(moneyMakers.from)} – {fmtMonthDate(moneyMakers.to)} · $100 start
-              </span>
-            </div>
-
-            <BacktestChart
-              series={{
-                from: moneyMakers.from,
-                to: moneyMakers.to,
-                basketLabel: "Money Makers",
-                solLabel: "SOL",
-                basket: moneyMakers.navUsd,
-                sol: moneyMakers.solUsd,
-              }}
-            />
-
-            <div className={styles.chartCaveat}>
-              Monthly backtest from DefiLlama revenue and CoinGecko prices, after {swapCostPct}% swap
-              cost on every buy and rebalance.{" "}
-              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">
-                Data by CoinGecko API
-              </a>{" "}
-              and{" "}
-              <a href="https://defillama.com" target="_blank" rel="noreferrer">
-                DefiLlama
-              </a>
-              .
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. Non-custodial ownership + custom builder */}
-      <section className={styles.section} id="custody">
-        <div className={styles.wrap}>
-          <div className={styles.sectionHead}>
-            <h2 className={styles.sectionTitle}>Non-custodial Solana wallets</h2>
-            <p className={styles.sectionLead}>
-              Tokens stay in your own Solana address. folio charges no platform fee and never holds
-              your money.
-            </p>
-          </div>
-
-          <div className={styles.custodyLayout}>
-            <ul className={styles.custodyList}>
-              <li className={styles.custodyItem}>
-                <h3 className={styles.subHeading}>Wallet keys stay with you</h3>
-                <p className={styles.custodyBody}>
-                  Connect an existing Solana wallet or use an embedded wallet whose private key you
-                  can export any time from the account menu.
-                </p>
-              </li>
-              <li className={styles.custodyItem}>
-                <h3 className={styles.subHeading}>Direct SPL token ownership</h3>
-                <p className={styles.custodyBody}>
-                  Every trade routes through Jupiter directly into SPL tokens held at your Solana
-                  address, verifiable on Solscan.
-                </p>
-              </li>
-              <li className={styles.custodyItem}>
-                <h3 className={styles.subHeading}>Sell to USDC or SOL</h3>
-                <p className={styles.custodyBody}>
-                  You can turn off auto-rebalancing at any time. Each sale depends on available liquidity and can settle separately.
-                </p>
-              </li>
-            </ul>
-
-            <aside className={styles.diagramPanel}>
-              <div className={styles.custodyDiagram} aria-hidden="true">
-                <svg
-                  viewBox="0 0 460 112"
-                  fill="none"
-                  className={styles.custodyDiagramSvg}
-                >
-                  {/* Node 1: Your wallet */}
-                  <rect x="1" y="24" width="124" height="64" rx="8" fill="#ffffff" stroke="#0a0a0a" strokeWidth="1.25" />
-                  <text x="15" y="51" fill="#0a0a0a" fontSize="13" fontWeight="600" fontFamily="var(--font-sans)">
-                    Your wallet
-                  </text>
-                  <text x="15" y="70" fill="#555555" fontSize="11" fontFamily="var(--font-sans)">
-                    USDC / SOL
-                  </text>
-
-                  {/* Connector 1 -> 2 */}
-                  <line x1="125" y1="56" x2="167" y2="56" stroke="#0a0a0a" strokeWidth="1.25" />
-                  <polygon points="167,52 174,56 167,60" fill="#0a0a0a" />
-
-                  {/* Node 2: Jupiter router */}
-                  <rect x="175" y="24" width="112" height="64" rx="8" fill="#f4f4f4" stroke="#e6e6e6" strokeWidth="1.25" />
-                  <circle cx="192" cy="46" r="4" fill="#1f3dff" />
-                  <text x="202" y="50" fill="#0a0a0a" fontSize="13" fontWeight="600" fontFamily="var(--font-sans)">
-                    Jupiter
-                  </text>
-                  <text x="188" y="70" fill="#555555" fontSize="11" fontFamily="var(--font-sans)">
-                    Direct swaps
-                  </text>
-
-                  {/* Connector 2 -> 3 */}
-                  <line x1="287" y1="56" x2="327" y2="56" stroke="#1f3dff" strokeWidth="1.5" />
-                  <polygon points="327,52 334,56 327,60" fill="#1f3dff" />
-
-                  {/* Node 3: 6 SPL tokens */}
-                  <rect x="335" y="24" width="124" height="64" rx="8" fill="#ffffff" stroke="#0a0a0a" strokeWidth="1.25" />
-                  <text x="349" y="51" fill="#0a0a0a" fontSize="13" fontWeight="600" fontFamily="var(--font-sans)">
-                    6 SPL tokens
-                  </text>
-                  <text x="349" y="70" fill="#555555" fontSize="11" fontFamily="var(--font-sans)">
-                    In your address
-                  </text>
-                </svg>
-              </div>
-
-            </aside>
-          </div>
-        </div>
-      </section>
-
-      {/* 6. Closing CTA (full-bleed surface band) */}
-      <section className={styles.closingSection} id="start">
-        <div className={styles.wrap}>
-          <div className={styles.closingGrid}>
-            <div className={styles.closingContent}>
-              <h2 className={styles.sectionTitle}>Pick a basket</h2>
-              <p className={styles.closingLead}>
-                See all {basketSummaries.length} side by side, Solana app baskets and tokenized-stock baskets, with
-                this month&apos;s holdings and the rule behind each.
-              </p>
-              <div className={styles.actions}>
-                <Link href="/explore" className={styles.btnPrimary}>
-                  Compare the baskets
-                </Link>
-                <Link href="/build" className={styles.textLink}>
-                  or build your own
-                </Link>
-              </div>
-            </div>
-          </div>
+          <h2>Pick a basket</h2>
+          <Actions />
         </div>
       </section>
     </main>
