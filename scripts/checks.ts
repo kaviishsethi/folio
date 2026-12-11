@@ -2,7 +2,7 @@
 // Every number in that file comes from this script and the snapshot it reads.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CACHE, ROOT, cached, isCached, rpcCached } from "./lib/net.ts";
+import { CACHE, ROOT, sampleQuote, rpcCached } from "./lib/net.ts";
 import { REV_TAGS, SHARES_SOURCES, buildTickerIndex, dedupKnown, extractFlow, resolveCommonCik, type Trimmed } from "./lib/sec.ts";
 import { at, circulating, firstDay, mean } from "../src/engine/series.ts";
 import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
@@ -294,19 +294,12 @@ let secVerdict = "";
   // 3. Liquidity and Jupiter routing.
   const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const AMOUNT = 1_000_000_000; // $1,000 in USDC base units
-  type Order = { outAmount?: string };
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  // Keys differ from build.ts's SOL-denominated quotes (jup/q/<mint>/buy) so the two never mix.
-  const jup = async (key: string, url: string) => {
-    if (!isCached(key)) await sleep(500); // lite-api.jup.ag rate-limits bursts
-    return cached<Order>(key, url);
-  };
   const costs: number[] = [];
   const unrouted: string[] = [];
   for (const t of eligNow) {
-    const buy = await jup(`jup/q/${t.mint}/usdc-buy`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${USDC}&outputMint=${t.mint}&amount=${AMOUNT}`);
+    const buy = await sampleQuote(`jup/q/${t.mint}/usdc-buy`, USDC, t.mint, AMOUNT);
     const sell = buy?.outAmount
-      ? await jup(`jup/q/${t.mint}/usdc-sell`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${t.mint}&outputMint=${USDC}&amount=${buy.outAmount}`)
+      ? await sampleQuote(`jup/q/${t.mint}/usdc-sell`, t.mint, USDC, buy.outAmount)
       : null;
     if (!sell?.outAmount) {
       unrouted.push(t.symbol);
@@ -316,7 +309,7 @@ let secVerdict = "";
   }
   p("### 3. Liquidity and Jupiter routing");
   p();
-  p(`- Jupiter Ultra round trip at $1,000 (USDC → token → USDC) for the ${eligNow.length} xStocks eligible on ${iso(lastMonth)}: ${costs.length} routed both ways${unrouted.length ? `; no route: ${unrouted.join(", ")}` : ""}.`);
+  p(`- Jupiter round trip at $1,000 (USDC → token → USDC) for the ${eligNow.length} xStocks eligible on ${iso(lastMonth)}: ${costs.length} routed both ways${unrouted.length ? `; no route: ${unrouted.join(", ")}` : ""}.`);
   if (costs.length) p(`- One-way cost: median ${pct2(med(costs))}, p75 ${pct2(qtile(costs, 0.75))}, max ${pct2(Math.max(...costs))}.`);
   p(`- The $${(RULES.minVolume30d / 1e6).toFixed(1)}M 30-day average volume floor stays unchanged. CoinGecko volume for xStocks includes centralised exchanges, so as for app tokens it is a proxy for onchain depth; the live app quotes Jupiter before every Buy.`);
   p();

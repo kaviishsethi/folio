@@ -6,10 +6,11 @@
 //   CoinGecko lists (active or delisted) with a Solana mint;
 // - equity: BackedFi xStocks (tokenized stocks & ETFs on Solana, active and
 //   delisted) with point-in-time SEC EDGAR XBRL fundamentals.
-import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { CACHE, SNAPSHOT, cached, cg, pool, rpcCached, secCached, sha256 } from "./lib/net.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CACHE, SNAPSHOT, cached, cg, pool, rpcCached, secCached } from "./lib/net.ts";
 import { buildSecDailySeries, buildTickerIndex, resolveCommonCik, trimCompanyFacts, type StockSplit } from "./lib/sec.ts";
+import { sha256 } from "./lib/snapshot.ts";
 import { mean } from "../src/engine/series.ts";
 import { dayIndex, type Dataset, type TokenData } from "../src/engine/types.ts";
 
@@ -378,20 +379,8 @@ async function main() {
   const json = JSON.stringify(dataset);
   writeFileSync(join(CACHE, "dataset.json"), json);
 
-  // 6. Manifest: hash of every raw response, so a run can be reproduced exactly.
-  const files: Record<string, string> = {};
-  const walk = (dir: string) => {
-    for (const f of readdirSync(dir)) {
-      const p = join(dir, f);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (f !== "dataset.json") files[relative(CACHE, p)] = sha256(readFileSync(p, "utf8"));
-    }
-  };
-  walk(CACHE);
-  writeFileSync(
-    join(CACHE, "manifest.json"),
-    JSON.stringify({ snapshot: SNAPSHOT, dataset: sha256(json), files }, null, 1),
-  );
+  // The build checks this hash, then inventories the inputs after sampling quotes.
+  writeFileSync(join(CACHE, "manifest.json"), JSON.stringify({ snapshot: SNAPSHOT, dataset: sha256(json) }));
   console.log(`tokens: ${tokens.length} apps + ${equities.length} xStocks, days: ${days}, dataset ${(json.length / 1e6).toFixed(1)} MB`);
 }
 

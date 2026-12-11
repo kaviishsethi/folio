@@ -2,7 +2,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { CACHE, ROOT, cached, isCached } from "./lib/net.ts";
+import { CACHE, ROOT, sampleQuote } from "./lib/net.ts";
+import { inputHashes, sha256 } from "./lib/snapshot.ts";
 import { BASKETS } from "../src/engine/baskets.ts";
 import { at } from "../src/engine/series.ts";
 import type { Dataset } from "../src/engine/types.ts";
@@ -19,7 +20,11 @@ function rng(seed: number) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
 
-const ds: Dataset = JSON.parse(readFileSync(join(CACHE, "dataset.json"), "utf8"));
+const dataset = readFileSync(join(CACHE, "dataset.json"));
+const manifest = JSON.parse(readFileSync(join(CACHE, "manifest.json"), "utf8"));
+if (manifest.dataset !== sha256(dataset)) throw new Error("Dataset changed since fetch");
+const ds: Dataset = JSON.parse(dataset.toString("utf8"));
+if (manifest.snapshot !== ds.snapshot) throw new Error("Dataset date differs from the fetched snapshot");
 const start = Date.parse(ds.start + "T00:00:00Z");
 const iso = (d: number) => new Date(start + d * 86_400_000).toISOString().slice(0, 10);
 const months = monthStarts(ds, "2023-01-01");
@@ -27,22 +32,15 @@ const lastMonth = months[months.length - 1];
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 
 // ---- Swap cost: Jupiter round trip at $1,000 for every token tradable now ----
-type Order = { outAmount?: string; error?: string };
 const solPrice = at(ds.sol, ds.days - 1, 3)!;
 const lamports = Math.round((1000 / solPrice) * 1e9);
 // Solana app tokens only, so the charged cost stays comparable with earlier snapshots.
 const live = ds.tokens.filter((t) => inUniverse(t, "protocol") && eligible(t, lastMonth));
 const costs: { symbol: string; oneWay: number }[] = [];
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// lite-api.jup.ag rate-limits bursts; space out calls that are not cached yet.
-const jup = async (key: string, url: string) => {
-  if (!isCached(key)) await sleep(350);
-  return cached<Order>(key, url);
-};
 for (const t of live) {
-  const there = await jup(`jup/q/${t.mint}/buy`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${SOL_MINT}&outputMint=${t.mint}&amount=${lamports}`);
+  const there = await sampleQuote(`jup/q/${t.mint}/buy`, SOL_MINT, t.mint, lamports);
   if (!there?.outAmount) continue;
-  const back = await jup(`jup/q/${t.mint}/sell`, `https://lite-api.jup.ag/ultra/v1/order?inputMint=${t.mint}&outputMint=${SOL_MINT}&amount=${there.outAmount}`);
+  const back = await sampleQuote(`jup/q/${t.mint}/sell`, t.mint, SOL_MINT, there.outAmount);
   if (!back?.outAmount) continue;
   costs.push({ symbol: t.symbol, oneWay: (1 - Number(back.outAmount) / lamports) / 2 });
 }
@@ -156,8 +154,9 @@ const out: BasketsFile = {
 };
 const missing = [...used].filter((id) => !out.tokens[id]);
 if (missing.length) throw new Error(`no dataset entry for referenced tokens: ${missing.join(", ")}`);
+const filesSha256 = inputHashes(CACHE);
+const publication = { snapshot: manifest.snapshot, dataset: manifest.dataset, files: Object.keys(filesSha256).length, filesSha256 };
 writeFileSync(join(ROOT, "data/baskets.json"), JSON.stringify(out));
-writeFileSync(join(ROOT, "data/dataset.json.gz"), gzipSync(readFileSync(join(CACHE, "dataset.json")), { level: 9 }));
-const manifest = JSON.parse(readFileSync(join(CACHE, "manifest.json"), "utf8"));
-writeFileSync(join(ROOT, "data/manifest.json"), JSON.stringify({ snapshot: manifest.snapshot, dataset: manifest.dataset, files: Object.keys(manifest.files).length, filesSha256: manifest.files }, null, 1));
+writeFileSync(join(ROOT, "data/dataset.json.gz"), gzipSync(dataset, { level: 9 }));
+writeFileSync(join(ROOT, "data/manifest.json"), JSON.stringify(publication, null, 1));
 console.log(`wrote data/baskets.json (${(JSON.stringify(out).length / 1e3).toFixed(0)} kB)`);

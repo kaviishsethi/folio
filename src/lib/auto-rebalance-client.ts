@@ -38,7 +38,7 @@ export const unenrollAutoRebalance = (accessToken: string, basketId?: string) =>
   call<{ ok: true }>(`/api/rebalance/enroll?${basketId ? `basketId=${encodeURIComponent(basketId)}` : "all=1"}`, accessToken, { method: "DELETE" });
 
 export const runAutoRebalanceNow = (accessToken: string, basketId?: string) =>
-  call<{ ok: true; results: RebalanceRunResult[] }>("/api/rebalance/run", accessToken, { method: "POST", body: JSON.stringify(basketId ? { basketId } : {}) });
+  call<{ ok: true; results: RebalanceRunResult[] }>("/api/rebalance/run", accessToken, { method: "POST", body: JSON.stringify(basketId ? { basketId } : { all: true }) });
 
 /** Fired after any enrollment or signer change so every status view refetches. */
 export const REBALANCE_CHANGED = "folio:rebalance-changed";

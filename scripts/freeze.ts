@@ -19,7 +19,7 @@ if (existing) {
     if (existing.baskets[b.id]) continue;
     const m = b.months.find((x) => x.date === date);
     if (m) {
-      existing.baskets[b.id] = { holdings: m.holdings, sol: m.sol, out: m.out };
+      existing.baskets[b.id] = { frozenAt: now, holdings: m.holdings, sol: m.sol, out: m.out };
       added++;
     }
   }
@@ -34,6 +34,7 @@ if (existing) {
     console.log(`${date} already frozen; nothing to do`);
   }
 } else {
+  if (live.months.some((m) => m.date > date)) throw new Error("Cannot append a backdated freeze");
   const baskets: LiveFile["months"][number]["baskets"] = {};
   for (const b of bf.baskets) {
     const m = b.months.find((x) => x.date === date);

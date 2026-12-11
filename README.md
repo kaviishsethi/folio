@@ -2,7 +2,9 @@
 
 Non-custodial Solana investment baskets, in two universes that are never mixed: **Solana app baskets** picked by protocol fundamentals (DefiLlama + CoinGecko API) and **tokenized stock baskets** picked by company fundamentals (SEC EDGAR + CoinGecko API). Plus 10 live CoinGecko strategies and a custom strategy builder (`/build`) for either universe.
 
-Invest in one click through Jupiter Ultra, straight to your own wallet, with optional revocable auto-rebalancing via Privy embedded wallets.
+Review a basket, approve a batch of Jupiter swaps and track confirmed purchases in your wallet. Individual swaps settle separately. Privy embedded wallets can opt into delegated rebalancing.
+
+Read the [architecture and product audit](docs/audit.md) for the evidence, design decisions and remaining risks. The [glossary](GLOSSARY.md) defines the return series and wallet records.
 
 Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data).
 
@@ -51,12 +53,12 @@ Evidence, issuer choice (BackedFi xStocks over Ondo Global Markets and Backpack 
 
 ## Run locally
 
-Requires Node 22.18 or later.
+Requires Node 22.18 or later. The published monthly baskets and custom backtests run from the bundled dataset. Live strategies and USD prices require a CoinGecko key. Wallet and automation credentials are optional for research.
 
 ```bash
 git clone git@github.com:kaviishsethi/folio.git && cd folio
-npm install
-cp .env.example .env.local   # then fill in the keys listed in .env.example
+npm ci
+cp -n .env.example .env.local   # optional, preserves existing settings
 npm run dev                  # http://localhost:3000
 ```
 
@@ -72,7 +74,7 @@ npm run build && npm run start
 
 ### Automated rebalancing (optional)
 
-Automated per-user, per-basket rebalancing uses Privy embedded Solana wallets with a revocable Jupiter-only session signer. Enrollments persist to `data/auto-rebalance.json` (or `REBALANCE_STORE_PATH`), which requires persistent local disk and a single Node process; multi-instance or serverless hosts need a database-backed store before enabling auto-rebalance in production. See [docs/privy-setup.md](docs/privy-setup.md) or run:
+Automation requires an explicit enrollment, a Privy signer and a policy. A single local Node process owns `data/auto-rebalance.json` or the file specified by `REBALANCE_STORE_PATH`. Review the [signing and recovery limits](docs/audit.md#remaining-exposure) and [Privy setup](docs/privy-setup.md) before running these commands.
 
 ```bash
 npm run privy:setup          # registers Key Quorum + Jupiter-only Solana policy
@@ -89,9 +91,9 @@ npm run data                 # fetch → checks → backtest → freeze
 
 | Step | Script | Output |
 |---|---|---|
-| Fetch | `scripts/fetch.ts` | `data/cache/<date>/` raw snapshot + manifest |
+| Fetch | `scripts/fetch.ts` | `data/cache/<date>/` raw inputs and dataset hash |
 | Data checks | `scripts/checks.ts` | `docs/data-checks.md` |
-| Backtest | `scripts/build.ts` | `data/baskets.json` |
+| Backtest | `scripts/build.ts` | `data/baskets.json`, `data/dataset.json.gz` and `data/manifest.json` |
 | Freeze | `scripts/freeze.ts` | appends monthly picks to `data/live.json` |
 
 ## Layout
@@ -110,12 +112,12 @@ docs/           methodology, cover-art guidelines, Privy setup
 
 Everything here was built in the Dec 1–15, 2026 hackathon window:
 
-- data-integrity checks and a point-in-time monthly backtest engine (dead tokens included, real swap costs charged, 500 random-basket controls)
+- data-integrity checks and a point-in-time monthly backtest engine (dead tokens included, modeled costs from sampled quotes, 500 random-basket controls)
 - 7 Solana app fundamental baskets (DefiLlama + CoinGecko)
 - 3 tokenized stock baskets on BackedFi xStocks, ranked on point-in-time SEC EDGAR fundamentals
 - 10 live CoinGecko signal and sector strategies
 - `/build`, a custom strategy builder over Solana apps or tokenized stocks, never mixed
-- non-custodial multi-leg execution through Jupiter Ultra
+- non-custodial multi-leg execution through Jupiter Swap V2
 - revocable auto-rebalancing through Privy embedded wallets
 - the v8 editorial UI
 
@@ -137,13 +139,13 @@ Everything here was built in the Dec 1–15, 2026 hackathon window:
 ### Other data sources
 
 - **[DefiLlama](https://defillama.com)** (Solana app baskets): daily revenue, fees and holders revenue per Solana protocol from `api.llama.fi/overview/fees/solana`, mapped to CoinGecko ids.
-- **[SEC EDGAR](https://www.sec.gov/edgar/searchedgar/companysearch)** (tokenized stock baskets): XBRL facts from `data.sec.gov/api/xbrl/companyfacts` (10-K and 10-Q revenue, net income and shares), with ticker → CIK from `company_tickers.json`. Each fact is used only from its `filed` date, so backtests never see a number before it was public. Re-fetching needs `SEC_USER_AGENT` (see `.env.example`).
+- **[SEC EDGAR](https://www.sec.gov/edgar/searchedgar/companysearch)** (tokenized stock baskets): XBRL facts from `data.sec.gov/api/xbrl/companyfacts` (10-K and 10-Q revenue, net income and shares), with ticker → CIK from `company_tickers.json`. Each fact is used from its `filed` date. Intraday publication times are unavailable in this dataset. Re-fetching needs `SEC_USER_AGENT` (see `.env.example`).
 
 ## How Solana is used
 
 - **Wallets:** Solana wallet adapter for installed Wallet Standard wallets (Phantom, Solflare, Backpack), or a Privy embedded wallet.
 - **Balances and mint checks over RPC:** `getTokenAccountsByOwner` across the SPL Token and Token-2022 programs for positions; `getMultipleAccounts` in the data pipeline to read each xStock mint's Token-2022 extensions (`ScaledUiAmountConfig`, permanent delegate, pausable) and freeze authority.
-- **Swaps:** Jupiter Ultra `/order` and `/execute`, with every leg of a buy, update or sell signed together in one wallet approval.
+- **Swaps:** Jupiter Swap V2 `/order` and `/execute`, with batch signing for manual orders and sequential settlement.
 - **Receipts:** each transaction links to Solscan.
 
-Data: [Data by CoinGecko API](https://www.coingecko.com/en/api), [DefiLlama](https://defillama.com), [SEC EDGAR](https://www.sec.gov/edgar/searchedgar/companysearch). Execution: [Jupiter Ultra](https://jup.ag).
+Data: [Data by CoinGecko API](https://www.coingecko.com/en/api), [DefiLlama](https://defillama.com), [SEC EDGAR](https://www.sec.gov/edgar/searchedgar/companysearch). Execution: [Jupiter Swap V2](https://developers.jup.ag/docs/swap/migration/ultra-to-order).

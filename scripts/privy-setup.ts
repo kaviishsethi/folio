@@ -38,101 +38,101 @@ if (!appId || !appSecret) {
   process.exit(1);
 }
 
-if (!force && process.env.NEXT_PUBLIC_PRIVY_SIGNER_ID && process.env.PRIVY_AUTHORIZATION_PRIVATE_KEY) {
-  console.log("Signer already configured in .env.local:");
-  console.log(`  NEXT_PUBLIC_PRIVY_SIGNER_ID=${process.env.NEXT_PUBLIC_PRIVY_SIGNER_ID}`);
-  if (process.env.NEXT_PUBLIC_PRIVY_POLICY_ID) console.log(`  NEXT_PUBLIC_PRIVY_POLICY_ID=${process.env.NEXT_PUBLIC_PRIVY_POLICY_ID}`);
-  console.log("Pass --force to rotate and register a brand-new key quorum & policy.");
+let signerId = force ? "" : process.env.NEXT_PUBLIC_PRIVY_SIGNER_ID;
+let privateKey = force ? "" : process.env.PRIVY_AUTHORIZATION_PRIVATE_KEY;
+let policyId = force ? "" : process.env.NEXT_PUBLIC_PRIVY_POLICY_ID;
+if (signerId && privateKey && policyId) {
+  console.log("Signer and policy already configured. Use --force only to rotate both.");
   process.exit(0);
 }
 
 const privy = new PrivyClient({ appId, appSecret });
-
-console.log("1/3 Generating local P-256 authorization keypair…");
-const keypair = await generateP256KeyPair();
-
-console.log("2/3 Registering Privy Key Quorum (threshold 1)…");
-const quorum = await privy.keyQuorums().create({
-  display_name: "folio-rebalancer",
-  authorization_threshold: 1,
-  public_keys: [keypair.publicKey],
-});
-
-console.log("3/3 Creating Jupiter-only Solana policy…");
-let policyId = force ? "" : (process.env.NEXT_PUBLIC_PRIVY_POLICY_ID ?? "");
-try {
-  const policy = await privy.policies().create({
-    version: "1.0",
-    name: "folio: Jupiter swaps only",
-    chain_type: "solana",
-    rules: [
-      {
-        name: "Jupiter swap programs",
-        method: "signTransaction",
-        action: "ALLOW",
-        conditions: [
-          {
-            field_source: "solana_program_instruction",
-            field: "programId",
-            operator: "in",
-            value: ["JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH"],
-          },
-        ],
-      },
-      {
-        name: "Compute budget",
-        method: "signTransaction",
-        action: "ALLOW",
-        conditions: [
-          {
-            field_source: "solana_program_instruction",
-            field: "programId",
-            operator: "eq",
-            value: "ComputeBudget111111111111111111111111111111",
-          },
-        ],
-      },
-      {
-        name: "Create token accounts",
-        method: "signTransaction",
-        action: "ALLOW",
-        conditions: [
-          {
-            field_source: "solana_program_instruction",
-            field: "programId",
-            operator: "eq",
-            value: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
-          },
-        ],
-      },
-      {
-        name: "Wrap and unwrap SOL only",
-        method: "signTransaction",
-        action: "ALLOW",
-        conditions: [
-          {
-            field_source: "solana_token_program_instruction",
-            field: "instructionName",
-            operator: "in",
-            value: ["SyncNative", "CloseAccount", "InitializeAccount3"],
-          },
-        ],
-      },
-    ],
+if (!signerId || !privateKey) {
+  const keypair = await generateP256KeyPair();
+  const quorum = await privy.keyQuorums().create({
+    display_name: "folio-rebalancer",
+    authorization_threshold: 1,
+    public_keys: [keypair.publicKey],
   });
-  policyId = policy.id;
-} catch (e) {
-  console.warn("Could not auto-create policy (you can still create it in the Privy Dashboard):", (e as Error).message);
+  signerId = quorum.id;
+  privateKey = keypair.privateKey;
 }
 
-const updates: Record<string, string> = {
-  NEXT_PUBLIC_PRIVY_SIGNER_ID: quorum.id,
-  PRIVY_AUTHORIZATION_PRIVATE_KEY: keypair.privateKey,
-};
-if (policyId) updates.NEXT_PUBLIC_PRIVY_POLICY_ID = policyId;
+if (!policyId) {
+  try {
+    const policy = await privy.policies().create({
+      version: "1.0",
+      name: "folio: Jupiter swaps only",
+      chain_type: "solana",
+      rules: [
+        {
+          name: "Jupiter swap programs",
+          method: "signTransaction",
+          action: "ALLOW",
+          conditions: [
+            {
+              field_source: "solana_program_instruction",
+              field: "programId",
+              operator: "in",
+              value: ["JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH"],
+            },
+          ],
+        },
+        {
+          name: "Compute budget",
+          method: "signTransaction",
+          action: "ALLOW",
+          conditions: [
+            {
+              field_source: "solana_program_instruction",
+              field: "programId",
+              operator: "eq",
+              value: "ComputeBudget111111111111111111111111111111",
+            },
+          ],
+        },
+        {
+          name: "Create token accounts",
+          method: "signTransaction",
+          action: "ALLOW",
+          conditions: [
+            {
+              field_source: "solana_program_instruction",
+              field: "programId",
+              operator: "eq",
+              value: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+            },
+          ],
+        },
+        {
+          name: "Wrap and unwrap SOL only",
+          method: "signTransaction",
+          action: "ALLOW",
+          conditions: [
+            {
+              field_source: "solana_token_program_instruction",
+              field: "instructionName",
+              operator: "in",
+              value: ["SyncNative", "CloseAccount", "InitializeAccount3"],
+            },
+          ],
+        },
+      ],
+    });
+    policyId = policy.id;
+  } catch (e) {
+    console.warn("Could not auto-create policy (you can still create it in the Privy Dashboard):", (e as Error).message);
+  }
+}
 
-upsertEnv(envPath, updates);
-console.log("\nDone! Saved to .env.local (private key written silently):");
-console.log(`  NEXT_PUBLIC_PRIVY_SIGNER_ID=${quorum.id}`);
-if (policyId) console.log(`  NEXT_PUBLIC_PRIVY_POLICY_ID=${policyId}`);
-console.log("\nRestart `npm run dev` (or rebuild) so Next.js picks up the new NEXT_PUBLIC_* values.");
+upsertEnv(envPath, {
+  NEXT_PUBLIC_PRIVY_SIGNER_ID: signerId,
+  PRIVY_AUTHORIZATION_PRIVATE_KEY: privateKey,
+  NEXT_PUBLIC_PRIVY_POLICY_ID: policyId ?? "",
+});
+if (!policyId) {
+  console.error("Signer saved. Automation remains off until a policy is configured. Retry setup to reuse the signer.");
+  process.exitCode = 1;
+} else {
+  console.log("Signer and policy saved. Restart the local app or rebuild to pick up the public IDs.");
+}

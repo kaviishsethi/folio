@@ -49,7 +49,7 @@ export type LiveFile = {
   months: {
     date: string;
     frozenAt: string;
-    baskets: Record<string, { holdings: MonthHolding[]; sol: number; out?: { id: string; receipt: string }[] }>;
+    baskets: Record<string, { frozenAt?: string; holdings: MonthHolding[]; sol: number; out?: { id: string; receipt: string }[] }>;
     equalWeight: string[];
     equalWeightEquity?: string[];
   }[];

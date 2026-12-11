@@ -5,7 +5,7 @@ import { Cover } from "./Cover";
 import { DotCanvas } from "./DotCanvas";
 import { Sparkline } from "./LineChart";
 import { heroScene } from "@/lib/dots";
-import { pct } from "@/lib/format";
+import { pct, shortDate } from "@/lib/format";
 import type { BasketUniverse } from "@/engine/types";
 import s from "./ExploreClient.module.css";
 
@@ -56,7 +56,7 @@ const CG_API = (
 
 const byReturn = (a: ExploreBasket, b: ExploreBasket) => (b.ret ?? -Infinity) - (a.ret ?? -Infinity);
 
-export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
+export function ExploreClient({ baskets, snapshot }: { baskets: ExploreBasket[]; snapshot: string }) {
   const fundamentals = baskets.filter((b) => b.kind === "fundamental").sort(byReturn);
   const strategies = baskets.filter((b) => b.kind === "strategy").sort(byReturn);
   const lead = fundamentals.find((b) => b.ret != null) ?? fundamentals[0];
@@ -72,7 +72,7 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
             {count(fundamentals.length)} baskets · picked fresh on the 1st of every month
           </div>
           <h1 className={s.title}>Baskets of Solana apps or tokenized stocks.</h1>
-          <p className={s.lead}>Each basket is one plain rule on CoinGecko API, DefiLlama, or SEC EDGAR data — never mixed. Pick one, invest in one tap, and it rebalances itself.</p>
+          <p className={s.lead}>Check the rule, see which tokens qualified and compare the results with SOL. You choose whether to rebalance automatically.</p>
           <div className={s.ctas}>
             {lead && (
               <Link href={`/b/${lead.id}`} className="btn ink">
@@ -88,7 +88,7 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
               <b>
                 {beat} of {rated.length}
               </b>{" "}
-              baskets did better than SOL over the last 12 months{" "}
+              backtests beat SOL in the year through {shortDate(snapshot)}{" "}
               <span className="dim">
                 · SOL {sol >= 0 ? "rose" : "fell"} {Math.abs(sol * 100).toFixed(1)}%
               </span>
@@ -119,7 +119,9 @@ export function ExploreClient({ baskets }: { baskets: ExploreBasket[] }) {
           </>
         }
       />
-      {strategies.length > 0 && (
+      {strategies.length === 0 ? (
+        <p className="lbl">Live strategies are unavailable. Monthly backtests run through {shortDate(snapshot)}.</p>
+      ) : (
         <Section
           title="Live strategies"
           rows={strategies}
@@ -183,8 +185,8 @@ function BasketRow({ b, eager }: { b: ExploreBasket; eager: boolean }) {
       </span>
       <Sparkline points={b.spark} className={s.spark} />
       <span className={s.ret}>
-        <span className={s.rv}>{b.ret == null ? "New" : pct(b.ret)}</span>
-        <span className={s.vs}>{b.ret == null ? `Under ${b.days === 365 ? "a year" : "30 days"} of history` : (vs ?? "")}</span>
+        <span className={s.rv}>{b.ret == null ? "—" : pct(b.ret)}</span>
+        <span className={s.vs}>{b.ret == null ? "Incomplete history" : (vs ?? "")}</span>
       </span>
     </Link>
   );

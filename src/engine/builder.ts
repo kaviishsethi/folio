@@ -1,10 +1,10 @@
 // Fundamental strategy builder: turns user-chosen factors & rules into a point-in-time
 // backtested picker compatible with src/engine/backtest.ts. A strategy ranks one
 // universe: Solana app tokens (DefiLlama + CoinGecko) or tokenized stocks (SEC EDGAR + CoinGecko).
-import { at, corpMcap, firstDay, mean, sum } from "./series.ts";
+import { at, corpMcap, mean, sum } from "./series.ts";
 import type { BasketUniverse, Dataset, TokenData } from "./types.ts";
-import type { Picker } from "./backtest.ts";
-import type { Holding, Target } from "./weights.ts";
+import { eligible, type Picker } from "./backtest.ts";
+import { targetWeights } from "./weights.ts";
 
 export type FactorId =
   | "rev_yield"
@@ -334,36 +334,6 @@ export function evalFactor(id: FactorId, t: TokenData, d: number): { value: numb
   }
 }
 
-/** Water-fill weight allocation with custom topN, cap, and weighting mode. */
-function allocateWeights(
-  scored: { id: string; score: number; rawWeight: number; receipt: string }[],
-  topN: number,
-  cap: number,
-): Target {
-  const picks = scored
-    .filter((s) => s.score > 0 && s.rawWeight > 0 && Number.isFinite(s.score) && Number.isFinite(s.rawWeight))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, topN);
-  const w = new Map<string, number>();
-  let free = picks.slice();
-  let room = 1;
-  for (;;) {
-    const total = free.reduce((a, p) => a + p.rawWeight, 0);
-    const over = free.filter((p) => total > 0 && (room * p.rawWeight) / total > cap);
-    if (over.length === 0 || total === 0) {
-      for (const p of free) w.set(p.id, total ? (room * p.rawWeight) / total : 0);
-      break;
-    }
-    for (const p of over) w.set(p.id, cap);
-    room -= over.length * cap;
-    free = free.filter((p) => !over.includes(p));
-    if (free.length === 0) break;
-  }
-  const holdings: Holding[] = picks.map((p) => ({ id: p.id, score: p.score, receipt: p.receipt, weight: w.get(p.id) ?? 0 }));
-  const placed = holdings.reduce((a, h) => a + h.weight, 0);
-  return { holdings, sol: Math.max(0, 1 - placed) };
-}
-
 /** Generate rebalance day indices on the dataset axis according to cadence. */
 export function cadenceDays(ds: Dataset, fromIso: string, cadence: BuilderCadence): number[] {
   const start = Date.parse(ds.start + "T00:00:00Z");
@@ -400,10 +370,7 @@ export function customPicker(ds: Dataset, spec: BuilderSpec): Picker {
     if (factors.length === 0) return { holdings: [], sol: 1, eligible: 0 };
     const pool = ds.tokens.filter((t) => {
       if ((t.assetClass ?? "protocol") !== universe) return false;
-      const f = firstDay(t.price);
-      if (f < 0 || f > d - 90) return false;
-      if (at(t.price, d, 2) == null) return false;
-      if ((mean(t.volume, d - 30, d) ?? 0) < spec.minVolume30d) return false;
+      if (!eligible(t, d, spec.minVolume30d)) return false;
       if (spec.minMcap > 0 && (mcapOf(t, d) ?? 0) < spec.minMcap) return false;
       if (spec.requireRevenue && !hasRevenue(t, d)) return false;
       return true;
@@ -421,7 +388,7 @@ export function customPicker(ds: Dataset, spec: BuilderSpec): Picker {
         const rawWeight = spec.weighting === "equal" ? 1 : spec.weighting === "mcap" ? mcap : res.value;
         return [{ id: t.id, score: res.value, rawWeight, receipt: res.receipt }];
       });
-      return { ...allocateWeights(scored, spec.topN, spec.cap), eligible: scored.length };
+      return { ...targetWeights(scored, spec.topN, spec.cap), eligible: scored.length };
     }
 
     // Multi-factor: evaluate all factors, require every chosen factor to have data on day d,
@@ -457,7 +424,7 @@ export function customPicker(ds: Dataset, spec: BuilderSpec): Picker {
       return { id: t.id, score: composite, rawWeight, receipt };
     });
 
-    return { ...allocateWeights(scored, spec.topN, spec.cap), eligible: scored.length };
+    return { ...targetWeights(scored, spec.topN, spec.cap), eligible: scored.length };
   };
 }
 

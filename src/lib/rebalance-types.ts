@@ -39,6 +39,7 @@ export type AutoEnrollmentPublic = {
   basketId: string;
   walletAddress: string;
   enabled: boolean;
+  needsReview?: boolean;
   interval?: RebalanceInterval;
   driftThresholdPct: number;
   lastMonth: string; // rebalance date (ISO) the holdings follow

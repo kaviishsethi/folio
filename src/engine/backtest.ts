@@ -8,14 +8,16 @@ import { targetWeights, type Target } from "./weights.ts";
 export type Rebalance = { day: number; target: Target; turnover: number; cost: number; eligible: number };
 export type Run = { from: number; nav: number[]; rebalances: Rebalance[] };
 
+type PriceHistory = Pick<Dataset, "days" | "sol"> & { tokens: Pick<TokenData, "id" | "price">[] };
+
 const PRICE_MAX_AGE = 30; // a token with no price for 30 days is worth 0 (dead)
 
 /** Tradable on day d: liquid, 90+ days of price history, priced today. */
-export function eligible(t: TokenData, d: number): boolean {
+export function eligible(t: TokenData, d: number, minVolume: number = RULES.minVolume30d): boolean {
   const f = firstDay(t.price);
   if (f < 0 || f > d - RULES.minHistoryDays) return false;
-  if (at(t.price, d, 2) == null) return false;
-  return (mean(t.volume, d - 30, d) ?? 0) >= RULES.minVolume30d;
+  if ((at(t.price, d, 2) ?? 0) <= 0) return false;
+  return (mean(t.volume, d - 30, d) ?? 0) >= minVolume;
 }
 
 /** In a basket's universe: Solana app tokens or tokenized stocks (never both). */
@@ -72,7 +74,7 @@ export function firstFullMonth(ds: Dataset, pick: Picker, months: number[]): num
  * Simulate from `from` (a month start) to the last day. Starts in cash; every
  * dollar moved through a swap pays `cost` (one-way swap cost, measured on Jupiter).
  */
-export function simulate(ds: Dataset, pick: Picker, months: number[], from: number, cost: number): Run {
+export function simulate(ds: PriceHistory, pick: Picker, months: number[], from: number, cost: number): Run {
   const byId = new Map(ds.tokens.map((t) => [t.id, t]));
   const price = (id: string, d: number) => (id === "solana" ? at(ds.sol, d, 3) : at(byId.get(id)!.price, d, PRICE_MAX_AGE)) ?? 0;
   let qty = new Map<string, number>(); // token id → quantity; "cash" → USD
@@ -118,7 +120,7 @@ export function simulate(ds: Dataset, pick: Picker, months: number[], from: numb
 }
 
 /** Buy and hold SOL from `from`, paying one swap at the start. */
-export function holdSol(ds: Dataset, from: number, cost: number): number[] {
+export function holdSol(ds: Pick<Dataset, "days" | "sol">, from: number, cost: number): number[] {
   const p0 = at(ds.sol, from, 3);
   if (p0 == null || !(p0 > 0)) return new Array(Math.max(0, ds.days - from)).fill(1);
   const out: number[] = [];

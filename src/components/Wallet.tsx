@@ -198,7 +198,7 @@ function PrivyBridge({ children }: { children: ReactNode }) {
         await createWallet();
       },
       addSigner: async (address) => {
-        await addSigners({ address, signers: [{ signerId: SIGNER_ID, ...(POLICY_ID ? { policyIds: [POLICY_ID] } : {}) }] });
+        await addSigners({ address, signers: [{ signerId: SIGNER_ID, policyIds: [POLICY_ID] }] });
       },
       removeSigners: async (address) => {
         await removeSigners({ address });
@@ -286,6 +286,10 @@ function Gate({ privy, children }: { privy: PrivyApi | null; children: ReactNode
 
   const ensure: Ensure = useCallback(() => {
     if (current) return Promise.resolve(current);
+    if (privy && !privy.ready) {
+      toast.error("Sign-in is still loading. Try again in a moment.");
+      return Promise.resolve(null);
+    }
     return new Promise((resolve) => {
       waiters.current.push(resolve);
       if (privy) {
@@ -336,7 +340,7 @@ function Gate({ privy, children }: { privy: PrivyApi | null; children: ReactNode
     const embeddedAddr = embedded?.address ?? null;
     return {
       privyConfigured: Boolean(PRIVY_APP_ID),
-      signerConfigured: Boolean(PRIVY_APP_ID && SIGNER_ID),
+      signerConfigured: Boolean(PRIVY_APP_ID && SIGNER_ID && POLICY_ID),
       ready: privy ? privy.ready : true,
       authenticated: Boolean(privy?.authenticated),
       activeAddress: current?.owner ?? null,
@@ -373,7 +377,7 @@ function Gate({ privy, children }: { privy: PrivyApi | null; children: ReactNode
           return false;
         }
         if (emb.delegated) return true;
-        if (!SIGNER_ID) {
+        if (!SIGNER_ID || !POLICY_ID) {
           toast.error("Signer not configured");
           return false;
         }

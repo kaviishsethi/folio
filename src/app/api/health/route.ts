@@ -5,15 +5,16 @@ import { isPrivyServerConfigured, isPrivySignerConfigured } from "@/server/privy
 
 export async function GET() {
   await connection();
+  const datasetReady = hasFundamentalDataset();
   return Response.json(
     {
-      ok: true,
+      ok: datasetReady,
       snapshot: bf.snapshot,
-      datasetReady: hasFundamentalDataset(),
+      datasetReady,
       coingeckoConfigured: Boolean(process.env.COINGECKO_API_KEY),
       privyConfigured: isPrivyServerConfigured(),
       signerConfigured: isPrivySignerConfigured(),
     },
-    { headers: { "cache-control": "no-store" } },
+    { status: datasetReady ? 200 : 503, headers: { "cache-control": "no-store" } },
   );
 }

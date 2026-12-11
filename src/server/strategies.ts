@@ -17,7 +17,8 @@ import {
   type MarketCoin,
   type TrendingPoolRow,
 } from "./coingecko";
-import type { BasketView, Point, Row } from "./live";
+import { currentMix } from "@/engine/performance";
+import type { BasketView, Row } from "./live";
 
 const usdCompact = (x: number) =>
   x >= 1e9 ? `$${(x / 1e9).toFixed(1)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : `$${Math.round(x / 1e3)}k`;
@@ -94,68 +95,6 @@ type EnrichedCoin = MarketCoin & {
   dexVol24Usd: number;
 };
 
-/** Compute a 30-day weighted current-mix price curve normalized to 1.0 on day 0, with SOL benchmark. */
-function buildMixSeries(
-  rows: { id: string; weight: number }[],
-  solWeight: number,
-  charts: Map<string, [number, number][]>,
-  nowMs: number,
-): Point[] {
-  const DAYS = 31;
-  const startDay = Math.floor(nowMs / DAY) * DAY - (DAYS - 1) * DAY;
-
-  // Map each token's prices onto daily buckets [0..DAYS-1] with carry-forward.
-  const aligned = new Map<string, number[]>();
-  const needed = new Set(rows.map((r) => r.id));
-  needed.add("solana");
-
-  for (const id of needed) {
-    const raw = charts.get(id) ?? [];
-    if (raw.length < 2) continue;
-    const buckets: (number | null)[] = new Array(DAYS).fill(null);
-    for (const [ts, price] of raw) {
-      if (!Number.isFinite(price) || price <= 0) continue;
-      const idx = Math.floor((ts - startDay) / DAY);
-      if (idx >= 0 && idx < DAYS) buckets[idx] = price;
-    }
-    // Forward-fill then back-fill small gaps so newly listed tokens don't produce NaN.
-    let last: number | null = null;
-    for (let i = 0; i < DAYS; i++) {
-      if (buckets[i] != null) last = buckets[i];
-      else if (last != null) buckets[i] = last;
-    }
-    const firstValid = buckets.find((x) => x != null) ?? null;
-    if (firstValid == null) continue;
-    for (let i = 0; i < DAYS; i++) {
-      if (buckets[i] == null) buckets[i] = firstValid;
-    }
-    aligned.set(id, buckets as number[]);
-  }
-
-  const parts: { series: number[]; weight: number }[] = [];
-  for (const r of rows) {
-    const s = aligned.get(r.id);
-    if (s) parts.push({ series: s, weight: r.weight });
-  }
-  const solSeries = aligned.get("solana");
-  if (solWeight > 0 && solSeries) {
-    parts.push({ series: solSeries, weight: solWeight });
-  }
-  if (parts.length === 0) return [];
-
-  const totalW = parts.reduce((a, p) => a + p.weight, 0) || 1;
-  const out: Point[] = [];
-  for (let d = 0; d < DAYS; d++) {
-    let val = 0;
-    for (const p of parts) {
-      val += (p.weight / totalW) * (p.series[d] / p.series[0]);
-    }
-    const sol = solSeries ? solSeries[d] / solSeries[0] : undefined;
-    out.push({ t: startDay + d * DAY, v: val, ...(sol != null ? { sol } : {}) });
-  }
-  return out;
-}
-
 type LlamaProto = {
   name: string;
   category?: string | null;
@@ -218,7 +157,6 @@ async function fetchLlamaSolanaMetrics(): Promise<{ tvl: Map<string, number>; fe
 
 export async function computeStrategies(
   existingTokens: Record<string, TokenMeta>,
-  existingCharts?: Map<string, [number, number][]>,
 ): Promise<{ views: BasketView[]; tokens: Record<string, TokenMeta> }> {
   const [
     catalog,
@@ -564,27 +502,24 @@ export async function computeStrategies(
       });
       chartIds.add(h.id);
     }
-    if (target.sol > 0) chartIds.add("solana");
     if (rows.length > 0) built.push({ def, rows, sol: target.sol });
   }
 
-  // Fetch 31-day daily price charts (6h cached) once per unique token not already present in existingCharts.
+  // Share the daily chart for each mint across strategies.
   const nowMs = Date.now();
   const from30d = nowMs - 31 * DAY;
-  const charts = new Map<string, [number, number][]>(existingCharts ?? []);
-  const toFetch = [...chartIds].filter((id) => !charts.has(id));
-  await cgPool(toFetch, 8, async (id) => {
+  const charts = new Map<string, [number, number][]>();
+  await cgPool([...chartIds], 8, async (id) => {
     try {
       charts.set(id, await dailyPrices(id, from30d));
     } catch {
-      // Missing chart leaves token out of the reference curve without breaking the strategy.
+      // The strategy stays visible, but incomplete mixes have no return.
     }
   });
 
   const todayIso = new Date(nowMs).toISOString().slice(0, 10);
   const views: BasketView[] = built.map(({ def, rows, sol }) => {
-    const series = buildMixSeries(rows, sol, charts, nowMs);
-    const liveFrom = series[0]?.t ?? nowMs;
+    const series = currentMix(rows, sol, charts, nowMs);
     return {
       id: def.id,
       kind: "strategy",
@@ -599,9 +534,7 @@ export async function computeStrategies(
       sol,
       out: [],
       series,
-      liveFrom,
       test: null,
-      live: null,
     };
   });
 

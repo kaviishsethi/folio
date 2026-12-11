@@ -1,15 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getJupHeaders, getUltraBase } from "@/server/jupiter";
+import { getJupHeaders, JUPITER_SWAP } from "@/server/jupiter-api";
 import { logError } from "@/server/log";
 import { rateLimitResponse } from "@/server/rate-limit";
 import { isStrictBase64 } from "@/server/tx-verify";
 
-// POST /api/execute {signedTransaction, requestId} → Jupiter Ultra lands the signed swap.
+// POST /api/execute {signedTransaction, requestId} → Jupiter lands the signed swap.
 export async function POST(req: NextRequest) {
   const limited = rateLimitResponse(req, { bucket: "execute", limit: 30, windowMs: 60_000 });
   if (limited) return limited;
 
-  const { signedTransaction, requestId } = await req.json().catch(() => ({}));
+  const { signedTransaction, requestId } = (await req.json().catch(() => null)) ?? {};
   if (
     typeof signedTransaction !== "string" ||
     !isStrictBase64(signedTransaction, 64, 4000) ||
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
   try {
-    const res = await fetch(`${getUltraBase()}/execute`, {
+    const res = await fetch(`${JUPITER_SWAP}/execute`, {
       method: "POST",
       headers: { ...getJupHeaders(), "content-type": "application/json" },
       body: JSON.stringify({ signedTransaction, requestId }),
