@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { monthYear } from "@/lib/format";
 import { retWindow } from "@/lib/rebalance-plan";
 import { BASKETS } from "@/engine/baskets";
 import { getLive } from "@/server/live";
@@ -68,8 +69,10 @@ export default async function LandingPage() {
       const first = b.series[0];
       const last = b.series[b.series.length - 1];
       const sol = b.series.map((p) => ({ t: p.t, v: p.sol ?? NaN }));
-      const yr1 = (retWindow(b.series, 365, true) ?? 0) * 100;
-      const solYr1 = (retWindow(sol, 365, true) ?? 0) * 100;
+      const r1 = retWindow(b.series, 365, true);
+      const solR1 = sol.length === b.series.length ? retWindow(sol, 365, true) : null;
+      const yr1 = r1 == null ? null : r1 * 100;
+      const solYr1 = solR1 == null ? null : solR1 * 100;
       // Series start at $1 less the entry swap cost, so $100 in is simply v × 100.
       const usd = (v: number) => v * 100;
       return {
@@ -81,7 +84,7 @@ export default async function LandingPage() {
         rebalanceDate: b.month,
         yr1,
         solYr1,
-        spreadPts: yr1 - solYr1,
+        spreadPts: yr1 != null && solYr1 != null ? yr1 - solYr1 : null,
         endUsd: usd(last.v),
         solEndUsd: usd(last.sol ?? NaN),
         navUsd: b.series.map((p) => usd(p.v)),
@@ -93,9 +96,25 @@ export default async function LandingPage() {
 
   const moneyMakers =
     basketSummaries.find((b) => b.id === "money-makers") ?? basketSummaries[0];
+  if (!moneyMakers) {
+    return (
+      <main className={styles.page}>
+        <section className={styles.section}>
+          <div className={styles.wrap}>
+            <h1 className={styles.heroTitle}>Solana token baskets picked by revenue.</h1>
+            <p className={styles.heroLead}>Live basket data is refreshing. Open the app to compare strategies.</p>
+            <div className={styles.actions}>
+              <Link href="/explore" className={styles.btnPrimary}>Compare the baskets</Link>
+              <Link href="/build" className={styles.btnSecondary}>Build your own</Link>
+            </div>
+          </div>
+        </section>
+      </main>
+    );
+  }
   const otherBaskets = basketSummaries
     .filter((b) => b.id !== moneyMakers.id)
-    .sort((a, b) => b.yr1 - a.yr1);
+    .sort((a, b) => (b.yr1 ?? -Infinity) - (a.yr1 ?? -Infinity));
   // The mosaic is a fixed 7-tile, 2-row grid: lead + 6. Stock Money Makers always gets a tile so tokenized stocks
   // are always shown, in slot 5 when it would otherwise fall off the end.
   const mosaicOthers = otherBaskets.slice(0, 6);
@@ -104,8 +123,9 @@ export default async function LandingPage() {
     mosaicOthers.splice(4, 1, stockLead);
   }
 
-  const beatSolCount = basketSummaries.filter((b) => b.yr1 > b.solYr1).length;
-  const solYr1Pct = moneyMakers.solYr1;
+  const rated = basketSummaries.filter((b) => b.yr1 != null && b.solYr1 != null);
+  const beatSolCount = rated.filter((b) => b.yr1! > b.solYr1!).length;
+  const solYr1Pct = rated[0]?.solYr1 ?? moneyMakers.solYr1;
 
   return (
     <main className={styles.page}>
@@ -121,7 +141,7 @@ export default async function LandingPage() {
                 Each basket is one public rule on Solana apps (DefiLlama) or tokenized stocks (SEC EDGAR),
                 never mixed, priced with CoinGecko data and re-picked on the 1st of every month. Over the last 12 months,{" "}
                 <span className={styles.figure}>
-                  {beatSolCount} of {basketSummaries.length}
+                  {beatSolCount} of {rated.length}
                 </span>{" "}
                 beat SOL.
               </p>
@@ -155,7 +175,7 @@ export default async function LandingPage() {
                   <span className={styles.tileLabel}>
                     <span className={styles.tileRow}>
                       <span className={styles.tileName}>{basket.name}</span>
-                      <span className={styles.tileRet}>{fmtSignedPct(basket.yr1)}</span>
+                      <span className={styles.tileRet}>{basket.yr1 == null ? "New" : fmtSignedPct(basket.yr1)}</span>
                     </span>
                     <span className={`${styles.tileRow} ${styles.tileMeta}`}>
                       <span className={styles.tokenStack} aria-label="Current holdings">
@@ -163,7 +183,7 @@ export default async function LandingPage() {
                           <LandingTokenIcon key={t.id} src={t.image} symbol={t.symbol} name={t.name} size={18} />
                         ))}
                       </span>
-                      <span className={styles.tileVs}>{fmtSignedPts(basket.spreadPts)}</span>
+                      <span className={styles.tileVs}>{basket.spreadPts == null ? "Under 1Y" : fmtSignedPts(basket.spreadPts)}</span>
                     </span>
                   </span>
                 </Link>
@@ -171,7 +191,7 @@ export default async function LandingPage() {
             </div>
             <p className={styles.mosaicNote}>
               12-month backtest returns to {fmtMonthDate(moneyMakers.to)}, after {swapCostPct}% swap
-              cost per trade. SOL returned {fmtSignedPct(solYr1Pct)}.
+              cost per trade. SOL returned {solYr1Pct == null ? "—" : fmtSignedPct(solYr1Pct)}.
             </p>
           </div>
         </div>
@@ -235,7 +255,7 @@ export default async function LandingPage() {
       <section className={styles.section} id="backtest">
         <div className={styles.wrap}>
           <div className={styles.sectionHead}>
-            <h2 className={styles.sectionTitle}>Money Makers vs SOL since May 2024</h2>
+            <h2 className={styles.sectionTitle}>Money Makers vs SOL since {monthYear(moneyMakers.from)}</h2>
           </div>
 
           <div className={styles.chartCard}>
@@ -249,7 +269,7 @@ export default async function LandingPage() {
                   <div className={styles.chartValueRow}>
                     <span className={styles.chartBigNum}>{fmtUsd(moneyMakers.endUsd)}</span>
                     <span className={styles.chartSubNum}>
-                      {fmtSignedPct(moneyMakers.yr1)} last 12m
+                      {moneyMakers.yr1 == null ? "—" : fmtSignedPct(moneyMakers.yr1)} last 12m
                     </span>
                   </div>
                 </div>
@@ -262,7 +282,7 @@ export default async function LandingPage() {
                   <div className={styles.chartValueRow}>
                     <span className={styles.chartBigNum}>{fmtUsd(moneyMakers.solEndUsd)}</span>
                     <span className={styles.chartSubNum}>
-                      {fmtSignedPct(moneyMakers.solYr1)} last 12m
+                      {moneyMakers.solYr1 == null ? "—" : fmtSignedPct(moneyMakers.solYr1)} last 12m
                     </span>
                   </div>
                 </div>

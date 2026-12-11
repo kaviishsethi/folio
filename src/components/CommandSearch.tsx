@@ -24,7 +24,7 @@ const GROUPS = [
 ] as const;
 
 const NAV = [
-  { href: "/", label: "Baskets", icon: LayoutGrid, keywords: ["home", "baskets", "discover"] },
+  { href: "/explore", label: "Explore baskets", icon: LayoutGrid, keywords: ["explore", "home", "baskets", "discover"] },
   { href: "/portfolio", label: "Portfolio", icon: Wallet, keywords: ["positions", "holdings", "wallet"] },
   { href: "/build", label: "Build strategy", icon: SlidersHorizontal, keywords: ["build", "custom", "fundamental", "backtest", "create"] },
 ] as const;

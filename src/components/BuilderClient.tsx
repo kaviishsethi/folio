@@ -201,6 +201,8 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
   const [btError, setBtError] = useState<string | null>(null);
 
   // Trade state
+  const [liveSolPrice, setLiveSolPrice] = useState<number | null>(null);
+  const effectiveSolPrice = liveSolPrice ?? solPrice;
   const [pay, setPay] = useState<"SOL" | "USDC">("SOL");
   const [amount, setAmount] = useState(50);
   const [draft, setDraft] = useState("50");
@@ -212,6 +214,17 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
 
   useEffect(() => {
     setSaved(readSaved());
+  }, []);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch("/api/prices?ids=solana", { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((p: Record<string, number>) => {
+        if (typeof p.solana === "number" && p.solana > 0) setLiveSolPrice(p.solana);
+      })
+      .catch(() => {});
+    return () => ac.abort();
   }, []);
 
   // Close inline parameter popovers on outside click / Escape.
@@ -360,27 +373,46 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
     [name],
   );
 
+  const executeRef = useRef(execute);
+  useEffect(() => {
+    executeRef.current = execute;
+  });
+
   const startBuy = useCallback(
     async (signer: Signer, buyAmount: number, buyPay: "SOL" | "USDC") => {
       const inputMint = buyPay === "SOL" ? SOL_MINT : USDC_MINT;
-      const unit = buyPay === "SOL" ? LAMPORTS / solPrice : 1e6;
+      const unit = buyPay === "SOL" ? LAMPORTS / effectiveSolPrice : 1e6;
       const needed = Math.round(buyAmount * unit);
       const includeSolLeg = buyPay === "USDC" && solOverflow > 0.005;
-      const legs: InvestRun["legs"] = holdings.map((h) => ({
-        key: h.mint,
-        inputMint,
-        outputMint: h.mint,
-        amount: String(Math.floor(needed * h.weight)),
-        label: h.symbol,
-        usd: buyAmount * h.weight,
-      }));
+      const legs: InvestRun["legs"] = holdings
+        .map((h) => ({
+          key: h.mint,
+          inputMint,
+          outputMint: h.mint,
+          amount: String(Math.floor(needed * h.weight)),
+          label: h.symbol,
+          usd: buyAmount * h.weight,
+        }))
+        .filter((l) => BigInt(l.amount) > 0n);
       if (includeSolLeg) {
-        legs.push({ key: SOL_MINT, inputMint, outputMint: SOL_MINT, amount: String(Math.floor(needed * solOverflow)), label: "SOL", usd: buyAmount * solOverflow });
+        const solRaw = Math.floor(needed * solOverflow);
+        if (solRaw > 0) {
+          legs.push({ key: SOL_MINT, inputMint, outputMint: SOL_MINT, amount: String(solRaw), label: "SOL", usd: buyAmount * solOverflow });
+        }
       }
-      await execute({ legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: buyAmount }, signer);
+      if (legs.length === 0) {
+        setTradeErr("Amount is too small to split across this strategy.");
+        return;
+      }
+      await executeRef.current({ legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: buyAmount }, signer);
     },
-    [holdings, solOverflow, solPrice, execute],
+    [holdings, solOverflow, effectiveSolPrice],
   );
+
+  const retry = async (key: string) => {
+    const signer = await ensure();
+    if (run && signer) await execute(run, signer, key);
+  };
 
   const hasEnough = (b: Balances, targetSol: bigint, targetUsdc: bigint) =>
     BigInt(b.sol) >= targetSol && BigInt(b.tokens[USDC_MINT]?.amount ?? "0") >= targetUsdc;
@@ -422,20 +454,27 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
     };
   }, [waitingFund, startBuy]);
 
+  const parsedDraft = parseFloat(draft);
+  const amountValid = Number.isFinite(parsedDraft) && parsedDraft >= 1;
+
   const invest = async () => {
     setTradeErr(null);
+    if (!amountValid) {
+      setTradeErr("Enter at least $1.00.");
+      return;
+    }
     if (holdings.length === 0) {
       setTradeErr("No qualifying tokens to buy. Relax filters first.");
       return;
     }
-    if (pay === "SOL" && !(solPrice > 0)) {
+    if (pay === "SOL" && !(effectiveSolPrice > 0)) {
       setTradeErr("SOL price unavailable. Use USDC or try again.");
       return;
     }
     const signer = await ensure();
     if (!signer) return;
     const b = await balances(signer.owner).catch(() => null);
-    const unit = pay === "SOL" ? LAMPORTS / solPrice : 1e6;
+    const unit = pay === "SOL" ? LAMPORTS / effectiveSolPrice : 1e6;
     const needed = BigInt(Math.round(amount * unit));
     const totalLegs = holdings.length + (pay === "USDC" && solOverflow > 0.005 ? 1 : 0);
     if (b) {
@@ -658,7 +697,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
   const isEquity = activeUniverse === "equity";
   const wtLabel = spec.weighting === "equal" ? "Equal" : spec.weighting === "mcap" ? "MCap" : "Score";
   const cadLabel = spec.cadence === "weekly" ? "Weekly" : spec.cadence === "quarterly" ? "Quarterly" : "Monthly";
-  const networkFee = ((holdings.length * TX_LAMPORTS + holdings.length * NEW_ACCOUNT_LAMPORTS) / LAMPORTS) * solPrice;
+  const networkFee = ((holdings.length * TX_LAMPORTS + holdings.length * NEW_ACCOUNT_LAMPORTS) / LAMPORTS) * effectiveSolPrice;
 
   return (
     <div className={`wrap ${s.page}`}>
@@ -969,7 +1008,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                             </span>
                           </td>
                           <td className={s.receipt}>Above {Math.round(spec.cap * 100)}% cap</td>
-                          <td>{fmtPrice(solPrice)}</td>
+                          <td>{fmtPrice(effectiveSolPrice)}</td>
                           <td>
                             <span className={s.wtCell}>
                               <i className={s.hueDot} style={{ background: "var(--line)" }} aria-hidden />
@@ -984,7 +1023,7 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
               </>
             )}
             <p className={s.formulaFine}>
-              {data?.summary ?? describeSpec(spec)} Net of {((data?.cost ?? 0.0043) * 100).toFixed(2)}% Jupiter swap cost; delisted tokens go
+              {data?.summary ?? describeSpec(spec)} Net of {((data?.cost ?? 0.0048) * 100).toFixed(2)}% Jupiter swap cost; delisted tokens go
               to zero.
               {isEquity &&
                 " Tokenized stock history starts Oct 2025 (short window — do not extrapolate); corporate market cap uses xStock price × SEC-reported common shares."}{" "}
@@ -1010,34 +1049,52 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
         <aside className={s.studioRail} aria-label="Invest">
           <div className={`card ${s.tradeCard}`}>
             {run ? (
-              <div className={s.runWrap}>
-                <div className={s.constHead}>
-                  <h2>Investing {usd(run.total)}</h2>
-                  <button type="button" className="btn sm" onClick={() => setRun(null)}>Done</button>
-                </div>
-                <ul className="run-list">
-                  {run.legs.map((l) => {
-                    const st = run.state[l.key];
-                    const ok = typeof st === "object" && st.ok;
-                    const failed = typeof st === "object" && !st.ok;
-                    return (
-                      <li key={l.key} className={s.runRow}>
-                        <span className={ok ? "run-ok" : failed ? "run-err" : "run-wait"} aria-hidden>
-                          {ok ? <Check size={12} strokeWidth={2.5} /> : failed ? "!" : null}
-                        </span>
-                        {ok ? (
-                          <a href={`https://solscan.io/tx/${st.signature}`} target="_blank" rel="noreferrer" className={s.tx}>
-                            {l.label} <ArrowUpRight size={12} aria-hidden />
-                          </a>
-                        ) : (
-                          <b>{l.label}</b>
-                        )}
-                        <span className="run-v">{usd(l.usd)}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
+              (() => {
+                const done = run.legs.filter((l) => typeof run.state[l.key] === "object").length;
+                const finished = done === run.legs.length;
+                return (
+                  <div className={s.runWrap}>
+                    <div className={s.constHead}>
+                      <h2>Investing {usd(run.total)}</h2>
+                      {finished ? (
+                        <button type="button" className="btn sm" onClick={() => setRun(null)}>Done</button>
+                      ) : (
+                        <span className="small dim num">{done}/{run.legs.length}</span>
+                      )}
+                    </div>
+                    <ul className="run-list">
+                      {run.legs.map((l) => {
+                        const st = run.state[l.key];
+                        const ok = typeof st === "object" && st.ok;
+                        const failed = typeof st === "object" && !st.ok;
+                        return (
+                          <li key={l.key} className={s.runRow}>
+                            <span className={ok ? "run-ok" : failed ? "run-err" : "run-wait"} aria-hidden>
+                              {ok ? <Check size={12} strokeWidth={2.5} /> : failed ? "!" : null}
+                            </span>
+                            {ok ? (
+                              <a href={`https://solscan.io/tx/${st.signature}`} target="_blank" rel="noreferrer" className={s.tx}>
+                                {l.label} <ArrowUpRight size={12} aria-hidden />
+                              </a>
+                            ) : (
+                              <span title={failed ? st.error : undefined}>
+                                <b>{l.label}</b>
+                                {failed && <small className="dim"> · {st.error}</small>}
+                              </span>
+                            )}
+                            {failed && (
+                              <button type="button" className={s.textBtn} onClick={() => void retry(l.key)}>
+                                Retry
+                              </button>
+                            )}
+                            <span className="run-v">{usd(l.usd)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })()
             ) : pendingFund ? (
               <div className={s.runWrap}>
                 <div className={s.constHead}>
@@ -1071,10 +1128,14 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                       type="button"
                       className={s.addrBox}
                       onClick={async () => {
-                        await navigator.clipboard.writeText(pendingFund.signer.owner);
-                        setCopiedAddr(true);
-                        setTimeout(() => setCopiedAddr(false), 1500);
-                        toast.success("Address copied");
+                        try {
+                          await navigator.clipboard.writeText(pendingFund.signer.owner);
+                          setCopiedAddr(true);
+                          setTimeout(() => setCopiedAddr(false), 1500);
+                          toast.success("Address copied");
+                        } catch {
+                          toast.error("Couldn't copy address");
+                        }
                       }}
                     >
                       <span className="num">{shortAddr(pendingFund.signer.owner)}</span>
@@ -1156,10 +1217,14 @@ export function BuilderClient({ solPrice }: { solPrice: number }) {
                   </div>
                 )}
 
-                <button type="button" className={s.ctaDark} onClick={invest} disabled={holdings.length === 0 || loading}>
+                <button type="button" className={s.ctaDark} onClick={invest} disabled={holdings.length === 0 || loading || !amountValid}>
                   {activeAddress ? `Invest ${usd(amount)}` : `Sign in & invest ${usd(amount)}`}
                 </button>
-                {tradeErr && <div className={s.alert} role="alert">{tradeErr}</div>}
+                {(tradeErr || (draft.trim() !== "" && !amountValid)) && (
+                  <div className={s.alert} role="alert">
+                    {tradeErr ?? "Enter at least $1.00."}
+                  </div>
+                )}
                 <p className="trade-fine">Non-custodial swaps directly to your account.</p>
               </>
             )}

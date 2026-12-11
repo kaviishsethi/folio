@@ -11,7 +11,7 @@ import { TokenAvatar } from "./TokenAvatar";
 import { useFolioAuth } from "./Wallet";
 import { AutoRebalanceOverview } from "./AutoRebalanceCard";
 import { useLastWallet, usePositions } from "@/lib/positions";
-import { LAMPORTS, USDC_MINT, buildMintIndex, planRebalance, shortAddr, valueHoldings, type WalletBalances } from "@/lib/rebalance-plan";
+import { LAMPORTS, SOL_MINT, USDC_MINT, buildMintIndex, planRebalance, shortAddr, valueHoldings, type WalletBalances } from "@/lib/rebalance-plan";
 import { balances } from "@/lib/swaps";
 import { pct, usd } from "@/lib/format";
 import s from "./Portfolio.module.css";
@@ -131,10 +131,22 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
 
   const priced = prices != null;
   const effectiveSolPrice = prices?.solana ?? solPrice;
+  const heldSolLamports = held.reduce(
+    (a, h) => a + h.lines.filter((l) => l.mint === SOL_MINT).reduce((sum, l) => sum + l.raw, 0n),
+    0n,
+  );
+  const heldUsdcRaw = held.reduce(
+    (a, h) => a + h.lines.filter((l) => l.mint === USDC_MINT).reduce((sum, l) => sum + l.raw, 0n),
+    0n,
+  );
   const solAmt = bal ? bal.sol / LAMPORTS : 0;
   const usdcToken = bal?.tokens[USDC_MINT];
   const usdcAmt = usdcToken ? Number(usdcToken.amount) / 10 ** usdcToken.decimals : 0;
-  const cashUsd = bal ? solAmt * effectiveSolPrice + usdcAmt : 0;
+  const freeSolAmt = bal ? Math.max(0, Number(BigInt(bal.sol) - heldSolLamports)) / LAMPORTS : 0;
+  const freeUsdcAmt = bal
+    ? Math.max(0, Number(BigInt(usdcToken?.amount ?? "0") - heldUsdcRaw)) / 10 ** (usdcToken?.decimals ?? 6)
+    : 0;
+  const cashUsd = bal ? freeSolAmt * effectiveSolPrice + freeUsdcAmt : 0;
 
   const basketTotal = held.reduce((a, h) => a + h.value, 0);
   const netWorth = basketTotal + cashUsd;
@@ -307,6 +319,8 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
                 );
               })}
             </ul>
+          ) : exposure.length === 0 && !priced ? (
+            <p className="lbl" style={{ padding: "20px 0" }}>Loading token prices…</p>
           ) : (
             <ul className={s.rows}>
               {exposure.map((e) => (

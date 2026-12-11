@@ -23,19 +23,19 @@ Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial M
 | Tokenized stocks | **Stock Earnings** | Trailing 12-month GAAP net income ÷ corporate market cap | SEC EDGAR + CoinGecko |
 | Tokenized stocks | **Stock Growth** | Year-over-year trailing 12-month GAAP revenue growth | SEC EDGAR |
 
-Universes: 73 Solana app tokens; 117 BackedFi xStocks (106 active, 11 delisted), of which 41 have SEC EDGAR revenue series. Corporate market cap is the xStock price × SEC-reported common shares. Shared rules: top 6 tokens, score-weighted with a 25% cap per token, $1M+ 30-day average daily volume, 90 days of history, monthly rebalance on the 1st.
+Universes: 77 Solana app tokens; 117 BackedFi xStocks (106 active, 11 delisted), of which 41 have SEC EDGAR revenue series. Corporate market cap is the xStock price × SEC-reported common shares. Shared rules: top 6 tokens, score-weighted with a 25% cap per token, $1M+ 30-day average daily volume, 90 days of history, monthly rebalance on the 1st.
 
-Backtest (snapshot 2026-12-10, net of a 0.43% one-way Jupiter swap cost: the 75th percentile of $1,000 quotes across 20 liquid Solana app tokens):
+Backtest (snapshot 2026-12-10, net of a 0.48% one-way Jupiter swap cost: the 75th percentile of $1,000 quotes across 22 liquid Solana app tokens):
 
 | Basket | Since | Basket | SOL | Equal-weight mix | Worst drop | Beat random (500 runs) |
 |---|---|---|---|---|---|---|
-| Money Makers | May 2024 | −2% | −54% | −84% | −81% | 100% |
-| Fee Yield | May 2024 | −39% | −54% | −84% | −87% | 100% |
-| Fee Giants | May 2024 | −54% | −54% | −84% | −88% | 99% |
+| Money Makers | May 2024 | −3% | −54% | −84% | −81% | 100% |
+| Fee Yield | May 2024 | −46% | −54% | −84% | −87% | 99% |
+| Fee Giants | May 2024 | −54% | −54% | −84% | −88% | 97% |
 | Revenue Giants | May 2024 | −63% | −54% | −84% | −90% | 92% |
 | Holder Yield | Aug 2025 | −58% | −66% | −81% | −81% | 96% |
 | Rising Fast | Dec 2024 | −78% | −75% | −91% | −83% | 95% |
-| Most Used | Feb 2025 | −94% | −75% | −88% | −95% | 6% |
+| Most Used | Feb 2025 | −92% | −75% | −87% | −93% | 17% |
 | Stock Money Makers* | Oct 2025 | −10% | −72% | −24% | −22% | 98% |
 | Stock Earnings* | Oct 2025 | −23% | −72% | −24% | −33% | 72% |
 | Stock Growth* | Oct 2025 | −40% | −72% | −24% | −44% | 3% |
@@ -60,9 +60,19 @@ cp .env.example .env.local   # then fill in the keys listed in .env.example
 npm run dev                  # http://localhost:3000
 ```
 
+Health & verification:
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build && npm run start
+# GET http://localhost:3000/api/health
+```
+
 ### Automated rebalancing (optional)
 
-Automated per-user, per-basket rebalancing uses Privy embedded Solana wallets with a revocable Jupiter-only session signer. See [docs/privy-setup.md](docs/privy-setup.md) or run:
+Automated per-user, per-basket rebalancing uses Privy embedded Solana wallets with a revocable Jupiter-only session signer. Enrollments persist to `data/auto-rebalance.json` (or `REBALANCE_STORE_PATH`), which requires persistent local disk and a single Node process; multi-instance or serverless hosts need a database-backed store before enabling auto-rebalance in production. See [docs/privy-setup.md](docs/privy-setup.md) or run:
 
 ```bash
 npm run privy:setup          # registers Key Quorum + Jupiter-only Solana policy

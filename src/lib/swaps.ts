@@ -22,7 +22,7 @@ export async function order(leg: Leg, taker?: string, signal?: AbortSignal): Pro
   const q = new URLSearchParams({ inputMint: leg.inputMint, outputMint: leg.outputMint, amount: leg.amount });
   if (taker) q.set("taker", taker);
   const res = await fetch(`/api/order?${q}`, { signal });
-  const j = await res.json();
+  const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error ?? "Quote failed");
   return j as Order;
 }
@@ -67,8 +67,8 @@ export async function runLegs(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ signedTransaction: bytesToB64(signed[i].serialize()), requestId: o.requestId }),
       });
-      const j = await res.json();
-      if (j.status === "Success") {
+      const j = await res.json().catch(() => ({ status: "Failed", error: `Server error (${res.status})` }));
+      if (res.ok && j.status === "Success") {
         onLeg(l.key, { ok: true, signature: j.signature, inAmount: j.inputAmountResult ?? l.amount, outAmount: j.outputAmountResult ?? o.outAmount });
       } else {
         onLeg(l.key, { ok: false, error: readableSwapError(j.error ?? "Swap failed", 60) });

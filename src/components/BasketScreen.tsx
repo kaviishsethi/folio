@@ -288,6 +288,11 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
     }
   };
 
+  const executeRef = useRef(execute);
+  useEffect(() => {
+    executeRef.current = execute;
+  });
+
   const effectiveSolPrice = prices.solana ?? solPrice;
 
   const startBuy = useCallback(
@@ -296,22 +301,30 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
       const unit = buyPay === "SOL" ? LAMPORTS / effectiveSolPrice : 1e6;
       const needed = Math.round(buyAmount * unit);
       const includeSolLeg = buyPay === "USDC" && view.sol > 0.005;
-      const legs: Run["legs"] = view.rows.map((r) => ({
-        key: r.mint,
-        inputMint,
-        outputMint: r.mint,
-        amount: String(Math.floor(needed * r.weight)),
-        label: r.symbol,
-        usd: buyAmount * r.weight,
-      }));
+      const legs: Run["legs"] = view.rows
+        .map((r) => ({
+          key: r.mint,
+          inputMint,
+          outputMint: r.mint,
+          amount: String(Math.floor(needed * r.weight)),
+          label: r.symbol,
+          usd: buyAmount * r.weight,
+        }))
+        .filter((l) => BigInt(l.amount) > 0n);
       if (includeSolLeg) {
-        legs.push({ key: SOL_MINT, inputMint, outputMint: SOL_MINT, amount: String(Math.floor(needed * view.sol)), label: "SOL", usd: buyAmount * view.sol });
+        const solRaw = Math.floor(needed * view.sol);
+        if (solRaw > 0) {
+          legs.push({ key: SOL_MINT, inputMint, outputMint: SOL_MINT, amount: String(solRaw), label: "SOL", usd: buyAmount * view.sol });
+        }
+      }
+      if (legs.length === 0) {
+        setError("Amount is too small to split across this basket.");
+        return;
       }
       const keepSol = buyPay === "SOL" && view.sol > 0.005 ? { raw: BigInt(Math.floor(needed * view.sol)), usd: buyAmount * view.sol } : undefined;
-      await execute({ kind: "buy", legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: buyAmount, keepSol }, signer);
+      await executeRef.current({ kind: "buy", legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: buyAmount, keepSol }, signer);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveSolPrice, view, autoArmed, autoInterval, autoEnrolled, signerConfigured],
+    [effectiveSolPrice, view],
   );
 
   const hasEnough = (b: Balances, targetSol: bigint, targetUsdc: bigint) =>
@@ -360,8 +373,15 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
     };
   }, [waitingFund, startBuy]);
 
+  const parsedDraft = parseFloat(draft);
+  const amountValid = Number.isFinite(parsedDraft) && parsedDraft >= 1;
+
   const buy = async () => {
     setError(null);
+    if (!amountValid) {
+      setError("Enter at least $1.00.");
+      return;
+    }
     if (pay === "SOL" && !(effectiveSolPrice > 0)) {
       setError("SOL price unavailable. Use USDC or try again.");
       return;
@@ -425,8 +445,30 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
     const signer = await ensure();
     if (!signer || !updatePlan) return;
     if (updatePlan.legs.length === 0) {
-      update(view.id, (p) => (p ? { ...p, month: view.month } : p), signer.owner);
+      let booked: Position | undefined;
+      update(
+        view.id,
+        (p) => {
+          booked = p ? { ...p, month: view.month } : p;
+          return booked;
+        },
+        signer.owner,
+      );
+      if (signer.isPrivy && autoEnrolled) {
+        void syncAutoPosition(getAccessToken, view.id, toAuto(booked));
+      }
       return;
+    }
+    if (bal) {
+      const newAtas = new Set(updatePlan.legs.map((l) => l.outputMint).filter((m) => m !== SOL_MINT && !bal.tokens[m])).size;
+      const needLamports = BigInt(newAtas * NEW_ACCOUNT_LAMPORTS + updatePlan.legs.length * TX_LAMPORTS + 1_000_000);
+      const solSpent = updatePlan.legs.filter((l) => l.inputMint === SOL_MINT).reduce((a, l) => a + BigInt(l.amount), 0n);
+      if (BigInt(bal.sol) - solSpent < needLamports) {
+        toast.error("Not enough SOL for rebalance fees", {
+          description: `Need at least ${(Number(needLamports + solSpent) / LAMPORTS).toFixed(3)} SOL.`,
+        });
+        return;
+      }
     }
     await execute({ kind: "update", legs: updatePlan.legs, state: Object.fromEntries(updatePlan.legs.map((l) => [l.key, "idle"])), total: updatePlan.swapUsd }, signer);
   };
@@ -447,20 +489,38 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
         return { key: l.mint, inputMint: l.mint, outputMint: out, amount: raw.toString(), label: l.symbol, usd: l.value * fraction };
       })
       .filter((l) => l.amount !== "0");
+    if (legs.length === 0 && !release) {
+      toast.error("Nothing to sell in wallet");
+      return;
+    }
     if (legs.length === 0 && release) {
       // Holding is already in the payout token: release it from the basket book without swapping.
+      let booked: Position | undefined;
       update(
         view.id,
         (p) => {
           if (!p) return p;
           const amounts = { ...p.amounts, [release.mint]: subRaw(p.amounts[release.mint], release.raw) };
           const invested = Math.max(0, p.invested * (1 - (value > 0 ? Math.min(1, release.usd / value) : 0)));
-          return { ...p, amounts, invested };
+          booked = { ...p, amounts, invested };
+          return booked;
         },
         signer.owner,
       );
+      if (signer.isPrivy && autoEnrolled) {
+        void syncAutoPosition(getAccessToken, view.id, toAuto(booked));
+      }
       toast.success(`Released ${usd(release.usd)} · ${view.name}`);
       return;
+    }
+    if (bal && legs.length > 0) {
+      const needLamports = BigInt(legs.length * TX_LAMPORTS + (to === "USDC" && !bal.tokens[USDC_MINT] ? NEW_ACCOUNT_LAMPORTS : 0) + 1_000_000);
+      if (BigInt(bal.sol) < needLamports) {
+        toast.error("Not enough SOL for network fees", {
+          description: `Need at least ${(Number(needLamports) / LAMPORTS).toFixed(3)} SOL to sell.`,
+        });
+        return;
+      }
     }
     await execute({ kind: "sell", legs, state: Object.fromEntries(legs.map((l) => [l.key, "idle"])), total: value * fraction, release }, signer);
   };
@@ -678,10 +738,14 @@ export function BasketScreen({ view, solPrice, meta, method }: Props) {
                         </p>
                       </div>
                     )}
-                    <button className="btn ink lg" onClick={buy}>
+                    <button className="btn ink lg" onClick={buy} disabled={!amountValid}>
                       {activeAddress ? `Invest ${usd(amount)}` : `Sign in and invest ${usd(amount)}`}
                     </button>
-                    {error && <div className="alert" role="alert">{error}</div>}
+                    {(error || (draft.trim() !== "" && !amountValid)) && (
+                      <div className="alert" role="alert">
+                        {error ?? "Enter at least $1.00."}
+                      </div>
+                    )}
                     <p className="trade-fine">
                       Tokens stay in your wallet. Sell any time. Swaps via Jupiter Ultra, no folio fee.
                       {firstBuy && " Crypto is volatile: only invest what you can afford to lose."}
@@ -894,6 +958,7 @@ const pts = (x: number) => `${Math.abs(x * 100).toFixed(1)} points ${x >= 0 ? "a
 /** Since launch of the backtest, last 12 months, worst fall from a high, and the random-basket test, all from the charted series. */
 function fundamentalStats(view: BasketView, topN: number): Stat[] {
   const se = view.series;
+  if (se.length === 0) return [];
   const last = se[se.length - 1];
   const sol = se.flatMap((p) => (p.sol != null ? [{ t: p.t, v: p.sol }] : []));
   const out: Stat[] = [];
