@@ -18,7 +18,7 @@ function normalizeAuthKey(raw: string): string {
 }
 
 export const isPrivyServerConfigured = () => !!(envAppId() && envAppSecret());
-export const isPrivySignerConfigured = () => isPrivyServerConfigured() && !!(envAuthKey() && envSignerId());
+export const isPrivySignerConfigured = () => isPrivyServerConfigured() && !!(envAuthKey() && envSignerId() && process.env.NEXT_PUBLIC_PRIVY_POLICY_ID);
 
 /** An error that carries the HTTP status a route should answer with. */
 export class HttpError extends Error {

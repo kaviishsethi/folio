@@ -17,7 +17,7 @@ import { hasFundamentalDataset, loadFundamentalDataset } from "@/server/dataset"
 import { HttpError, errorResponse } from "@/server/privy";
 import { rateLimitResponse } from "@/server/rate-limit";
 
-const COST = typeof bf.cost === "number" ? bf.cost : 0.0044;
+const COST = bf.cost;
 
 function parseSpec(raw: unknown): BuilderSpec {
   if (!raw || typeof raw !== "object") throw new HttpError(400, "Invalid strategy payload");
@@ -82,6 +82,7 @@ export async function POST(req: NextRequest) {
 
     const latestDay = ds.days - 1;
     const latestPick = pick(latestDay);
+    const solPrice = at(ds.sol, latestDay, 3);
     const byId = new Map(ds.tokens.map((t) => [t.id, t]));
     const startMs = Date.parse(ds.start + "T00:00:00Z");
 
@@ -110,6 +111,7 @@ export async function POST(req: NextRequest) {
         universe: spec.universe ?? "protocol",
         hasEquities: spec.universe === "equity",
         snapshot: ds.snapshot,
+        solPrice,
         cost: COST,
         eligibleNow,
         holdings,
@@ -146,6 +148,7 @@ export async function POST(req: NextRequest) {
       universe: spec.universe ?? "protocol",
       hasEquities: spec.universe === "equity",
       snapshot: ds.snapshot,
+      solPrice,
       cost: COST,
       eligibleNow,
       holdings,

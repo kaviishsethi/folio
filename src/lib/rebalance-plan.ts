@@ -21,7 +21,7 @@ const CLOCK_GRACE_MS = 60_000;
 
 /** Returns whether a scheduled cron check is due for this enrollment's chosen interval. */
 export function isIntervalDue(
-  enrollment: { interval?: RebalanceInterval; lastMonth: string; lastRebalancedAt?: string; enrolledAt: string },
+  enrollment: { interval?: RebalanceInterval; lastMonth: string; lastRebalancedAt?: string; lastCheckedAt?: string; enrolledAt: string },
   view: { kind: "fundamental" | "strategy"; month: string },
   nowMs = Date.now(),
 ): { due: boolean; nextDueAt?: string } {
@@ -30,8 +30,9 @@ export function isIntervalDue(
   if (view.kind === "fundamental" && interval === "monthly") {
     return { due: enrollment.lastMonth < view.month };
   }
-  const anchorIso = enrollment.lastRebalancedAt ?? enrollment.enrolledAt;
-  const anchorMs = Date.parse(anchorIso);
+  // A no-drift check consumes the interval too. A fill may be newer if the process stopped before recording its summary.
+  const anchorMs = Math.max(...[enrollment.lastCheckedAt, enrollment.lastRebalancedAt, enrollment.enrolledAt]
+    .filter((value): value is string => !!value).map(value => Date.parse(value)));
   if (!Number.isFinite(anchorMs)) return { due: true };
   const period = INTERVAL_MS[interval] ?? INTERVAL_MS.daily;
   if (nowMs - anchorMs >= period - CLOCK_GRACE_MS) return { due: true };
@@ -61,7 +62,7 @@ export function retWindow(series: { t: number; v: number }[], days: number, requ
   if (series.length < 2) return null;
   const end = series[series.length - 1];
   const cutoff = end.t - days * 86_400_000;
-  if (requireFullSpan && series[0].t > cutoff + 14 * 86_400_000) return null;
+  if (requireFullSpan && series[0].t > cutoff) return null;
   const start = series.find((p) => p.t >= cutoff) ?? series[0];
   if (!start || start === end || !(start.v > 0) || !Number.isFinite(end.v)) return null;
   return end.v / start.v - 1;

@@ -205,34 +205,35 @@ describe("verifyRebalanceTransaction", () => {
       syncNative,
       jupIx,
     ]);
-    assert.doesNotThrow(() => verifyRebalanceTransaction(tx, wallet.toBase58(), true));
-    assert.throws(() => verifyRebalanceTransaction(tx, wallet.toBase58(), false), /Disallowed System/);
+    assert.doesNotThrow(() => verifyRebalanceTransaction(tx, wallet.toBase58(), 5_000_000n));
+    assert.throws(() => verifyRebalanceTransaction(tx, wallet.toBase58(), 4_999_999n), /exceeds planned/);
+    assert.throws(() => verifyRebalanceTransaction(tx, wallet.toBase58(), 0n), /Disallowed System/);
   });
 
   it("rejects wrong fee payer, missing Jupiter ix, SPL/Token-2022 transfers, and external SOL transfers", () => {
     const wrongPayer = buildUnsignedTx(attacker, [jupIx]);
-    assert.throws(() => verifyRebalanceTransaction(wrongPayer, wallet.toBase58(), false), /fee payer/);
+    assert.throws(() => verifyRebalanceTransaction(wrongPayer, wallet.toBase58(), 0n), /fee payer/);
 
     const noJup = buildUnsignedTx(wallet, [ComputeBudgetProgram.setComputeUnitLimit({ units: 100_000 })]);
-    assert.throws(() => verifyRebalanceTransaction(noJup, wallet.toBase58(), false), /does not invoke Jupiter/);
+    assert.throws(() => verifyRebalanceTransaction(noJup, wallet.toBase58(), 0n), /does not invoke Jupiter/);
 
     const drainSpl = buildUnsignedTx(wallet, [
       jupIx,
       transferCheckedIx(TOKEN_PROGRAM_ID, ataOf(wallet, usdc), usdc, ataOf(attacker, usdc), wallet, 1000n, 6),
     ]);
-    assert.throws(() => verifyRebalanceTransaction(drainSpl, wallet.toBase58(), false), /Disallowed SPL Token/);
+    assert.throws(() => verifyRebalanceTransaction(drainSpl, wallet.toBase58(), 0n), /Disallowed SPL Token/);
 
     const drainT22 = buildUnsignedTx(wallet, [
       jupIx,
       transferCheckedIx(TOKEN_2022_PROGRAM_ID, ataOf(wallet, usdc, TOKEN_2022_PROGRAM_ID), usdc, ataOf(attacker, usdc, TOKEN_2022_PROGRAM_ID), wallet, 1000n, 6),
     ]);
-    assert.throws(() => verifyRebalanceTransaction(drainT22, wallet.toBase58(), false), /Disallowed Token-2022/);
+    assert.throws(() => verifyRebalanceTransaction(drainT22, wallet.toBase58(), 0n), /Disallowed Token-2022/);
 
     const drainSol = buildUnsignedTx(wallet, [
       jupIx,
       SystemProgram.transfer({ fromPubkey: wallet, toPubkey: attacker, lamports: 1_000_000n }),
     ]);
-    assert.throws(() => verifyRebalanceTransaction(drainSol, wallet.toBase58(), true), /Disallowed System/);
+    assert.throws(() => verifyRebalanceTransaction(drainSol, wallet.toBase58(), 5_000_000n), /Disallowed System/);
   });
 });
 

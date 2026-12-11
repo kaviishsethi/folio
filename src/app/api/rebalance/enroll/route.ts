@@ -2,7 +2,7 @@ import { isRebalanceInterval } from "@/lib/rebalance-types";
 import { defaultDriftPct, defaultInterval } from "@/lib/rebalance-plan";
 import { isMint } from "@/server/jupiter";
 import { getLive } from "@/server/live";
-import { HttpError, errorResponse, verifyPrivyRequest } from "@/server/privy";
+import { HttpError, errorResponse, isPrivySignerConfigured, verifyPrivyRequest } from "@/server/privy";
 import { rateLimitResponse } from "@/server/rate-limit";
 import { removeEnrollments, toPublic, updateEnrollment, type AutoEnrollment } from "@/server/rebalance-store";
 import { U64_MAX } from "@/server/tx-verify";
@@ -70,7 +70,8 @@ export async function POST(req: Request) {
     const { userId, wallet } = await verifyPrivyRequest(req);
     if (!wallet) throw new HttpError(400, "No Solana account found");
     const body = (await req.json().catch(() => ({}))) as Body;
-    if (typeof body.basketId !== "string") throw new HttpError(400, "basketId required");
+    if (!body || typeof body.basketId !== "string") throw new HttpError(400, "basketId required");
+    if (body.enabled === true && !isPrivySignerConfigured()) throw new HttpError(503, "Auto-rebalancing is unavailable");
     const view = (await getLive()).baskets.find((b) => b.id === body.basketId);
     if (!view) throw new HttpError(404, "Unknown basket");
 
@@ -84,6 +85,11 @@ export async function POST(req: Request) {
 
     // Resolve cur.amounts inside the serialized lock so updating interval never clobbers a concurrent rebalance.
     const saved = await updateEnrollment(userId, view.id, (cur) => {
+      if (cur?.pendingSwap) throw new HttpError(409, "Check wallet activity and remove the paused enrollment before re-enrolling");
+      if (cur && (cur.walletId !== wallet.id || cur.walletAddress !== wallet.address)) {
+        throw new HttpError(409, "Remove the previous wallet enrollment first");
+      }
+      if (!cur && body.enabled !== true) throw new HttpError(409, "Explicit enrollment required");
       if (!cur && (!parsedAmounts || Object.keys(parsedAmounts).length === 0)) {
         throw new HttpError(400, "At least one non-zero holding is required to enroll");
       }

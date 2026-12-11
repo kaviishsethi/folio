@@ -127,5 +127,11 @@ describe("retWindow & isIntervalDue", () => {
       anchor + 24 * 3600_000,
     );
     assert.equal(due.due, true);
+    const afterNoDrift = isIntervalDue(
+      { interval: "daily", lastMonth: "2026-12-10", enrolledAt: new Date(anchor).toISOString(), lastCheckedAt: new Date(anchor + 24 * 3600_000).toISOString() },
+      { kind: "strategy", month: "2026-12-11" },
+      anchor + 25 * 3600_000,
+    );
+    assert.equal(afterNoDrift.due, false);
   });
 });

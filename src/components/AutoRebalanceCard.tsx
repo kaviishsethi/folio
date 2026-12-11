@@ -25,7 +25,6 @@ import {
 } from "@/lib/auto-rebalance-client";
 import s from "./AutoRebalanceCard.module.css";
 
-const SETUP_DOC = "docs/privy-setup.md";
 
 /** What the server needs to rebalance a basket: the holdings it owns in the wallet. */
 export type AutoPosition = Pick<EnrollInput, "amounts" | "meta" | "invested" | "month">;
@@ -144,19 +143,19 @@ export function useRebalanceStatus() {
   }, [key, enrollments, update]);
 
   const reload = useCallback(() => refreshStatus(), []);
-  return { ...(key ? state : EMPTY), reload };
+  return { ...(key && key === store.key ? state : EMPTY), reload };
 }
 
 /** Best-effort push of a basket's latest holdings after a trade, so the rebalancer works from the truth. */
 export async function syncAutoPosition(getToken: () => Promise<string | null>, basketId: string, position: AutoPosition | null) {
   try {
     const token = await getToken();
-    if (!token) return;
+    if (!token) throw new Error("Session expired");
     if (!position || !Object.values(position.amounts ?? {}).some((a) => BigInt(a) > 0n)) await unenrollAutoRebalance(token, basketId);
-    else await enrollAutoRebalance(token, { basketId, enabled: true, ...position });
+    else await enrollAutoRebalance(token, { basketId, ...position });
     notifyRebalanceChanged();
   } catch {
-    // non-blocking: the next status check or trade retries
+    toast.error("Could not sync auto-rebalance. Check the enrollment before the next run.");
   }
 }
 
@@ -181,23 +180,6 @@ function Head({ on, busy, toggle, disabled, label }: { on?: boolean; busy?: bool
         </button>
       )}
     </div>
-  );
-}
-
-function Setup() {
-  const { privyConfigured } = useFolioAuth();
-  return (
-    <p className={s.copy}>
-      {privyConfigured ? (
-        <>
-          Add <code>NEXT_PUBLIC_PRIVY_SIGNER_ID</code> to <code>.env.local</code> (see <code>{SETUP_DOC}</code>).
-        </>
-      ) : (
-        <>
-          Add Privy keys to <code>.env.local</code> to enable (see <code>{SETUP_DOC}</code>).
-        </>
-      )}
-    </p>
   );
 }
 
@@ -304,12 +286,7 @@ export function AutoRebalanceCard({
   const setPickedInterval = preBuy?.onInterval ?? setLocalInterval;
 
   if (!auth.signerConfigured || data?.configured === false || data?.signerConfigured === false) {
-    return (
-      <section className={`card ${s.card}`} aria-label="Auto-rebalance" data-muted>
-        <Head />
-        <Setup />
-      </section>
-    );
+    return null;
   }
 
   const owned = !!position && Object.values(position.amounts ?? {}).some((a) => BigInt(a) > 0n);
@@ -424,7 +401,7 @@ export function AutoRebalanceCard({
         <>
           <div className={s.active}>
             <ShieldCheck size={13} strokeWidth={2.2} aria-hidden />
-            Active · Jupiter-only
+            {enrollment.needsReview ? "Paused · Check wallet activity" : "Active · Jupiter-only"}
           </div>
           <IntervalPicker kind={kind} value={activeInterval} onChange={changeInterval} disabled={busy != null} />
           <dl className={s.facts}>
@@ -441,7 +418,7 @@ export function AutoRebalanceCard({
             last && <p className={s.summary}>{last.summary}</p>
           )}
           <div className={s.actions}>
-            <button type="button" className="btn sm" onClick={runNow} disabled={busy != null}>
+            <button type="button" className="btn sm" onClick={runNow} disabled={busy != null || enrollment.needsReview}>
               {busy === "run" && <Loader2 size={14} className={s.spin} aria-hidden />}
               {busy === "run" ? "Checking…" : "Run now"}
             </button>
@@ -514,6 +491,7 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
     setBusy(null);
   };
 
+  if (!ready && !active && !enrollments.length) return null;
   return (
     <section className={`card ${s.overview}`} aria-labelledby="auto-ov-h">
       <div className={s.ovHead}>
@@ -526,9 +504,7 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
         )}
       </div>
 
-      {!ready ? (
-        <Setup />
-      ) : auth.walletKind !== "privy" ? (
+      {auth.walletKind !== "privy" ? (
         <div className={s.narrow}>
           <SignIn />
         </div>
@@ -551,7 +527,7 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
                         <b>{b?.name ?? e.basketId}</b>
                         <small>{cadenceOf(b?.kind ?? "strategy", e.interval, e.driftThresholdPct)}</small>
                       </span>
-                      {last ? (
+                      {e.needsReview ? <span className="badge">Paused</span> : last ? (
                         <span className="badge">{STATUS_LABEL[last.status]}</span>
                       ) : (
                         <span className="badge">Waiting</span>
@@ -565,7 +541,7 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
                           kind={b?.kind ?? "strategy"}
                           value={e.interval ?? defaultInterval(b?.kind ?? "strategy")}
                           onChange={(next) => void updateTiming(e.basketId, next)}
-                          disabled={busy != null}
+                          disabled={!ready || !!e.needsReview || busy != null}
                         />
                         {e.history.length === 0 ? (
                           <p className={s.copy}>No runs yet.</p>
@@ -593,7 +569,7 @@ export function AutoRebalanceOverview({ baskets }: { baskets: BasketRef[] }) {
             </ul>
           )}
           <div className={s.actions}>
-            {enrollments.length > 0 && (
+            {ready && enrollments.length > 0 && (
               <button type="button" className="btn sm" onClick={runAll} disabled={busy != null}>
                 {busy === "run" && <Loader2 size={14} className={s.spin} aria-hidden />}
                 {busy === "run" ? "Checking…" : "Run all"}

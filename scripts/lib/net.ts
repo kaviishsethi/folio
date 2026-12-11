@@ -1,6 +1,6 @@
 // Disk-cached HTTP for the data pipeline. One immutable snapshot per date:
 // a response is fetched once, written to data/cache/<snapshot>/, and reused.
-import { createHash } from "node:crypto";
+import { getJupHeaders, JUPITER_SWAP } from "../../src/server/jupiter-api.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -63,10 +63,18 @@ export async function cached<T>(key: string, url: string, cg = false): Promise<T
     if (!key) throw new Error("COINGECKO_API_KEY missing (put it in .env.local)");
     headers["x-cg-pro-api-key"] = key;
   }
+  if (url.startsWith(`${JUPITER_SWAP}/`)) Object.assign(headers, getJupHeaders());
   const data = await getJson(cg ? CG_BASE + url : url, headers, cg);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, JSON.stringify(data));
   return data as T;
+}
+
+/** Sequential, cached quote sampling. Never replay a trade to measure costs. */
+export async function sampleQuote(key: string, inputMint: string, outputMint: string, amount: string | number) {
+  if (!isCached(key)) await sleep(process.env.JUPITER_API_KEY ? 1050 : 2050);
+  const q = new URLSearchParams({ inputMint, outputMint, amount: String(amount) });
+  return cached<{ outAmount?: string } | null>(key, `${JUPITER_SWAP}/order?${q}`);
 }
 
 // SEC Fair Access: at most 10 requests/s and a declared User-Agent. www.sec.gov
@@ -128,10 +136,6 @@ export async function rpcCached<T>(key: string, method: string, params: unknown[
 }
 
 export const cg = <T>(key: string, path: string) => cached<T>(key, path, true);
-
-export function sha256(s: string) {
-  return createHash("sha256").update(s).digest("hex");
-}
 
 export async function pool<T, R>(items: T[], n: number, fn: (t: T, i: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);

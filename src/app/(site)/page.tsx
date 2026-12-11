@@ -4,7 +4,7 @@ import Link from "next/link";
 import { monthYear } from "@/lib/format";
 import { retWindow } from "@/lib/rebalance-plan";
 import { BASKETS } from "@/engine/baskets";
-import { getLive } from "@/server/live";
+import { monthlyBaskets } from "@/server/live";
 import { BacktestChart } from "@/components/landing/BacktestChart";
 import { LandingTokenIcon } from "@/components/landing/LandingTokenIcon";
 import styles from "@/components/landing/landing.module.css";
@@ -58,9 +58,8 @@ function fmtMonthDate(iso: string): string {
 
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-export default async function LandingPage() {
-  // Same source as the app (backtest plus live days), so figures here match Explore and detail.
-  const live = await getLive();
+export default function LandingPage() {
+  const live = monthlyBaskets();
   const swapCostPct = (live.cost * 100).toFixed(2);
 
   const basketSummaries = live.baskets
@@ -101,7 +100,7 @@ export default async function LandingPage() {
       <main className={styles.page}>
         <section className={styles.section}>
           <div className={styles.wrap}>
-            <h1 className={styles.heroTitle}>Solana token baskets picked by revenue.</h1>
+            <h1 className={styles.heroTitle}>Rules-based baskets on Solana.</h1>
             <p className={styles.heroLead}>Live basket data is refreshing. Open the app to compare strategies.</p>
             <div className={styles.actions}>
               <Link href="/explore" className={styles.btnPrimary}>Compare the baskets</Link>
@@ -134,16 +133,15 @@ export default async function LandingPage() {
         <div className={`${styles.wrap} ${styles.heroWrap}`}>
           <div className={styles.heroTop}>
             <h1 className={styles.heroTitle} data-enter-item="1">
-              Solana token baskets picked by revenue.
+              Rules-based baskets on Solana.
             </h1>
             <div className={styles.heroRight} data-enter-item="2">
               <p className={styles.heroLead}>
-                Each basket is one public rule on Solana apps (DefiLlama) or tokenized stocks (SEC EDGAR),
-                never mixed, priced with CoinGecko data and re-picked on the 1st of every month. Over the last 12 months,{" "}
+                Compare Solana apps and tokenized stocks in separate baskets. Each follows a public rule. In the year through {fmtMonthDate(moneyMakers.to)},{" "}
                 <span className={styles.figure}>
                   {beatSolCount} of {rated.length}
                 </span>{" "}
-                beat SOL.
+                beat SOL in backtests.
               </p>
               <div className={styles.actions}>
                 <Link href="/explore" className={styles.btnPrimary}>
@@ -203,9 +201,7 @@ export default async function LandingPage() {
           <div className={styles.sectionHead}>
             <h2 className={styles.sectionTitle}>How each basket runs</h2>
             <p className={styles.sectionLead}>
-              On the 1st of every month the rule ranks Solana tokens and picks six. Auto-rebalance
-              then keeps your wallet at these weights, checking daily, weekly or monthly as you
-              choose.
+              Each month the rule picks up to six tokens. Review the changes yourself or enable automatic rebalancing for an embedded wallet.
             </p>
           </div>
 
@@ -348,10 +344,9 @@ export default async function LandingPage() {
                 </p>
               </li>
               <li className={styles.custodyItem}>
-                <h3 className={styles.subHeading}>Instant USDC exits, no lockups</h3>
+                <h3 className={styles.subHeading}>Sell to USDC or SOL</h3>
                 <p className={styles.custodyBody}>
-                  Turn off auto-rebalance or sell back to USDC whenever you choose, with no
-                  withdrawal queues or custody pools.
+                  You can turn off auto-rebalancing at any time. Each sale depends on available liquidity and can settle separately.
                 </p>
               </li>
             </ul>

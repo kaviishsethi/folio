@@ -23,18 +23,16 @@ type Range = (typeof RANGES)[number]["label"];
 export function BasketChart({
   series,
   name,
-  liveFrom,
   isLiveStrategy = false,
   test = null,
 }: {
   series: Point[];
   name: string;
-  liveFrom: number;
   isLiveStrategy?: boolean;
   test?: BacktestStats | null;
 }) {
   const span = series.length > 1 ? series[series.length - 1].t - series[0].t : 0;
-  const covered = RANGES.filter((r) => (r.days === Infinity ? span > 380 * DAY : span >= (r.days - 14) * DAY));
+  const covered = RANGES.filter((r) => (r.days === Infinity ? !isLiveStrategy : span >= r.days * DAY));
   const ranges = covered.length > 0 ? covered : RANGES.slice(-1);
   const [picked, setPicked] = useState<Range>("All");
   const range = ranges.some((r) => r.label === picked) ? picked : ranges[ranges.length - 1].label;
@@ -61,8 +59,7 @@ export function BasketChart({
 
   const last = view.a[view.a.length - 1];
   const solLast = view.b ? view.b[view.b.length - 1] : null;
-  const live = !isLiveStrategy && liveFrom > view.from && liveFrom <= view.t[view.t.length - 1];
-  const lead = isLiveStrategy ? `$100 in today's mix on ${shortDate(view.from)} would be` : `$100 put in on ${shortDate(view.from)} is now`;
+  const lead = isLiveStrategy ? `$100 in today's mix on ${shortDate(view.from)} would be` : `$100 backtest · ${shortDate(view.from)} – ${shortDate(view.t.at(-1)!)}`;
 
   return (
     <div className={s.growth}>
@@ -116,10 +113,8 @@ export function BasketChart({
         </span>
         <span className={`${s.note} ${s.opt}`}>
           {isLiveStrategy
-            ? "Today's mix over the window, not a point-in-time backtest. Hover for any day."
-            : live
-              ? `Backtest after swap costs, live since ${shortDate(liveFrom)}. Hover for any day.`
-              : "Backtest after swap costs. Hover for any day."}
+            ? "Current holdings applied to past prices. Hover for any day."
+            : "Backtest after swap costs. Hover for any day."}
         </span>
       </div>
       {test && (

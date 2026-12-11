@@ -60,7 +60,7 @@ export function LineChart({ t, a, b, base = null, la, lb = "SOL", label }: Props
 
     const long = t[n] - t[0] > 120 * 86_400_000;
     const xFmt = (ms: number) => new Date(ms).toLocaleDateString("en-US", long ? { month: "short", year: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
-    const xs = compact ? [0, n] : [0, Math.round(n / 3), Math.round((2 * n) / 3), n];
+    const xs = compact || n < 3 ? [0, n] : [0, Math.round(n / 3), Math.round((2 * n) / 3), n];
 
     const onMove = (e: React.PointerEvent<SVGRectElement>) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -88,7 +88,7 @@ export function LineChart({ t, a, b, base = null, la, lb = "SOL", label }: Props
           <circle className={s.end} cx={X(n)} cy={Y(a[n])} r={4.5} />
           {xs.map((i, k) => (
             <text key={k} className={s.tick} x={X(i)} y={h - (compact ? 6 : 8)} textAnchor={k === 0 ? "start" : k === xs.length - 1 ? "end" : "middle"}>
-              {i === n ? "Today" : xFmt(t[i])}
+              {xFmt(t[i])}
             </text>
           ))}
           {hv != null && (

@@ -1,6 +1,5 @@
 import "server-only";
 import {
-  type AutoEnrollmentPublic,
   type RebalanceHistoryEntry,
   type RebalanceRunResult,
   type RebalanceStatus,
@@ -13,36 +12,27 @@ import {
   SAFETY_LAMPORTS,
   SOL_MINT,
   TX_LAMPORTS,
-  addRaw,
   buildMintIndex,
   defaultInterval,
   isIntervalDue,
   planRebalance,
   readableSwapError,
   shortAddr,
-  subRaw,
   valueHoldings,
 } from "@/lib/rebalance-plan";
-import { cachedPrices } from "./coingecko";
-import { getJupHeaders, getUltraBase } from "./jupiter";
+import { checkOrder, settlement, type Order } from "@/lib/settlement";
+import { cachedPrices, cachedSolanaMints } from "./coingecko";
+import { getJupHeaders, JUPITER_SWAP } from "./jupiter-api";
 import { getLive, type LiveState } from "./live";
 import { logError, logInfo, logWarn } from "./log";
 import { isPrivySignerConfigured, signSolanaTxWithPrivy } from "./privy";
-import { listEnrollments, toPublic, updateEnrollment, type AutoEnrollment } from "./rebalance-store";
+import { beginSwap, commitSwap, mayTrade, getEnrollment, listEnrollments, toPublic, updateEnrollment, type AutoEnrollment } from "./rebalance-store";
 import { fetchSolanaBalances } from "./solana";
 import { verifyRebalanceTransaction } from "./tx-verify";
 
 export { isIntervalDue };
 
 const HISTORY = 20;
-
-type Meta = AutoEnrollmentPublic["meta"][string];
-type Order = { requestId?: string; transaction?: string | null; outAmount?: string; errorCode?: number; errorMessage?: string; error?: string };
-type Exec = { status?: string; signature?: string; error?: string; inputAmountResult?: string; outputAmountResult?: string };
-
-function safeRawBigInt(v: string | undefined, fallback: bigint): bigint {
-  return typeof v === "string" && /^\d{1,40}$/.test(v) ? BigInt(v) : fallback;
-}
 
 // One run per wallet at a time so concurrent baskets on the same wallet never race on SOL fees or shared mints.
 const g = globalThis as typeof globalThis & { __folioRebalanceRunning?: Set<string> };
@@ -62,10 +52,15 @@ export async function runAutoRebalanceForEnrollment(
   if (running.has(key)) return { ...base, status: "skipped", summary: "Already running", swapUsd: 0, swaps: [] };
   running.add(key);
   try {
-    return await rebalance(enrollment, trigger, preloadedLive);
+    const current = await getEnrollment(enrollment.userId, enrollment.basketId);
+    if (!current || !mayTrade(enrollment, current)) {
+      const summary = current?.pendingSwap ? "Paused. Check wallet activity before enrolling again." : "Enrollment changed or disabled";
+      return { ...base, status: "skipped", summary, swapUsd: 0, swaps: [] };
+    }
+    return await rebalance(current, trigger, preloadedLive);
   } catch (e) {
     logError("rebalance.error", e, { basketId: enrollment.basketId, wallet: shortAddr(enrollment.walletAddress), trigger });
-    return record(enrollment, trigger, { status: "error", summary: readableSwapError((e as Error).message ?? "Rebalance failed", 120), swaps: [] });
+    return { ...base, status: "error", summary: "Rebalance interrupted. Check wallet activity.", swapUsd: 0, swaps: [] };
   } finally {
     running.delete(key);
   }
@@ -96,26 +91,47 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
     }
   }
 
-  const byMint = buildMintIndex({ saved: [enrollment.meta], tokens: live.tokens, rows: view.rows });
-  const rowPrices = Object.fromEntries(view.rows.map((r) => [r.mint, r.price]));
+  const byMint = buildMintIndex({ tokens: live.tokens, rows: view.rows });
+  // Client-saved labels are insufficient evidence of a rotated-out token's price ID.
+  const unknown = Object.keys(enrollment.amounts).filter(mint => !byMint[mint]);
+  if (unknown.length) {
+    const catalog = await cachedSolanaMints();
+    for (const mint of unknown) {
+      const token = enrollment.meta[mint];
+      if (!token || catalog[token.id] !== mint) {
+        return record(enrollment, trigger, { status: "error", summary: "Unverified holding. Review holdings.", swaps: [] });
+      }
+      byMint[mint] = { ...token, mint, name: token.name ?? token.symbol, image: token.image ?? null };
+    }
+  }
 
   const ids = new Set(["solana", ...view.rows.map((r) => r.id)]);
   for (const mint of Object.keys(enrollment.amounts)) if (byMint[mint]) ids.add(byMint[mint].id);
-  const [bal, prices] = await Promise.all([fetchSolanaBalances(enrollment.walletAddress), cachedPrices([...ids].sort().join(","))]);
+  const [bal, prices, siblings] = await Promise.all([
+    fetchSolanaBalances(enrollment.walletAddress),
+    cachedPrices([...ids].sort().join(",")),
+    listEnrollments(e => e.walletAddress === enrollment.walletAddress && e.enabled),
+  ]);
 
   const { lines, value, priceOf, decimalsOf } = valueHoldings({
     amounts: enrollment.amounts,
     byMint,
     prices,
-    solPrice: live.solPrice,
+    solPrice: 0,
     bal,
-    fallbackPrices: rowPrices,
   });
+  if (lines.some(({mint}) => {
+    const claims = siblings.reduce((sum,e) => sum + BigInt(e.amounts[mint] ?? "0"), 0n);
+    return claims > BigInt(mint === SOL_MINT ? bal.sol : bal.tokens[mint]?.amount ?? "0");
+  })) {
+    return record(enrollment, trigger, { status: "error", summary: "Wallet balance changed. Review holdings.", swaps: [] });
+  }
   const missingHeld = lines.find((l) => l.raw > 0n && !(priceOf(l.mint) > 0));
   if (missingHeld) {
     return record(enrollment, trigger, { status: "error", summary: `Price unavailable for ${missingHeld.symbol}`, swaps: [] });
   }
   const missingTarget = view.rows.find((r) => !(priceOf(r.mint) > 0));
+  if (view.sol > 0 && !(prices.solana > 0)) return record(enrollment, trigger, { status: "error", summary: "SOL price unavailable", swaps: [] });
   if (missingTarget) {
     return record(enrollment, trigger, { status: "error", summary: `Price unavailable for ${missingTarget.symbol}`, swaps: [] });
   }
@@ -150,11 +166,8 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
   }
 
   // ---- Execute one leg at a time (one wallet: no competing blockhashes or SOL races) ----
-  const ultra = getUltraBase();
   const jupHeaders = getJupHeaders();
   const swaps: RebalanceSwapLog[] = [];
-  const delta = new Map<string, bigint>();
-  const bump = (mint: string, by: bigint) => delta.set(mint, (delta.get(mint) ?? 0n) + by);
   let fatal: string | null = null;
   for (const leg of legs) {
     const log: RebalanceSwapLog = { label: leg.label, inputMint: leg.inputMint, outputMint: leg.outputMint, usd: leg.usd, ok: false };
@@ -165,14 +178,12 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
     }
     try {
       const q = new URLSearchParams({ inputMint: leg.inputMint, outputMint: leg.outputMint, amount: leg.amount.toString(), taker: enrollment.walletAddress });
-      const orderRes = await fetch(`${ultra}/order?${q}`, { headers: jupHeaders, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      const orderRes = await fetch(`${JUPITER_SWAP}/order?${q}`, { headers: jupHeaders, cache: "no-store", signal: AbortSignal.timeout(15_000) });
       const o = (await orderRes.json().catch(() => ({ error: `Jupiter ${orderRes.status}` }))) as Order;
-      if (!orderRes.ok || !o.transaction || !o.requestId || o.errorCode != null || o.errorMessage || o.error) {
-        log.error = readableSwapError(o.errorMessage ?? o.error ?? (orderRes.ok ? "No route" : `Jupiter ${orderRes.status}`), 120);
-        continue;
-      }
+      if (!orderRes.ok) throw new Error("Quote unavailable");
+      checkOrder(o, { ...leg, amount: String(leg.amount) });
       try {
-        verifyRebalanceTransaction(o.transaction, enrollment.walletAddress, leg.inputMint === SOL_MINT);
+        verifyRebalanceTransaction(o.transaction, enrollment.walletAddress, leg.inputMint === SOL_MINT ? leg.amount : 0n);
       } catch (e) {
         const reason = readableSwapError((e as Error).message || "Unsafe swap transaction", 120);
         logWarn("rebalance.tx_rejected", { basketId: enrollment.basketId, wallet: shortAddr(enrollment.walletAddress), leg: leg.label, reason });
@@ -181,6 +192,9 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
       }
       let signedTransaction: string;
       try {
+        if (!mayTrade(enrollment, await getEnrollment(enrollment.userId, enrollment.basketId))) {
+          throw new Error("Enrollment changed");
+        }
         signedTransaction = await signSolanaTxWithPrivy(enrollment.walletId, o.transaction);
       } catch (e) {
         // Signing failures are systemic (revoked signer, policy denial): stop here.
@@ -188,24 +202,31 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
         log.error = fatal;
         continue;
       }
-      const res = await fetch(`${ultra}/execute`, {
+      // Write before submission. If the process stops between submission and
+      // confirmation the next run sees an outstanding swap and cannot repeat it.
+      fatal = "Enrollment changed";
+      await beginSwap(enrollment, o.requestId);
+      fatal = "Settlement unconfirmed. Check wallet activity.";
+      const res = await fetch(`${JUPITER_SWAP}/execute`, {
         method: "POST",
         headers: { ...jupHeaders, "content-type": "application/json" },
         body: JSON.stringify({ signedTransaction, requestId: o.requestId }),
         cache: "no-store",
         signal: AbortSignal.timeout(20_000),
       });
-      const x = (await res.json().catch(() => ({ status: "Failed", error: `Jupiter ${res.status}` }))) as Exec;
-      if (!res.ok || x.status !== "Success") {
-        log.error = readableSwapError(x.error ?? (res.ok ? "Swap failed" : `Jupiter ${res.status}`), 120);
+      const fill = settlement(res.ok ? await res.json() : null, leg.amount.toString());
+      log.signature = fill.signature;
+      if (!fill.ok) {
+        log.error = fill.error;
         continue;
       }
       log.ok = true;
-      log.signature = x.signature;
-      bump(leg.inputMint, -safeRawBigInt(x.inputAmountResult, leg.amount));
-      bump(leg.outputMint, safeRawBigInt(x.outputAmountResult ?? o.outAmount, 0n));
+      const info = byMint[leg.outputMint];
+      enrollment = await commitSwap(enrollment, o.requestId, leg, fill,
+        info ? { ...info, decimals: decimalsOf(leg.outputMint) } : undefined);
+      fatal = null;
     } catch (e) {
-      log.error = readableSwapError((e as Error).message || "Network error", 120);
+      log.error = fatal ?? readableSwapError((e as Error).message || "Network error", 120);
     }
   }
 
@@ -217,13 +238,8 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
       ? `Rebalanced: ${plan.reasons.join(", ")}`
       : status === "partial"
         ? `${landed} of ${swaps.length} swaps landed (${failed})`
-        : `No swaps landed (${failed})`;
-  const meta: Record<string, Meta> = {};
-  for (const s of swaps) {
-    const info = byMint[s.outputMint];
-    if (s.ok && info) meta[s.outputMint] = { id: info.id, symbol: info.symbol, name: info.name, decimals: decimalsOf(s.outputMint), image: info.image };
-  }
-  const result = await record(enrollment, trigger, { status, summary, swaps, delta, meta, month: status === "ok" ? view.month : undefined });
+        : `No swaps confirmed (${failed})`;
+  const result = await record(enrollment, trigger, { status, summary, swaps, month: status === "ok" ? view.month : undefined });
   logInfo("rebalance.run", {
     basketId: enrollment.basketId,
     wallet: shortAddr(enrollment.walletAddress),
@@ -236,26 +252,18 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
   return result;
 }
 
-/**
- * Persist the outcome onto the freshest stored record (deltas, not snapshots,
- * so an enroll/update that landed during the run is kept). History is newest-first.
- */
+/** Fills are already durable. Attach the summary only to the same enrollment. */
 async function record(
   enrollment: AutoEnrollment,
   trigger: RebalanceTrigger,
-  r: { status: RebalanceStatus; summary: string; swaps: RebalanceSwapLog[]; delta?: Map<string, bigint>; meta?: Record<string, Meta>; month?: string },
+  r: { status: RebalanceStatus; summary: string; swaps: RebalanceSwapLog[]; month?: string },
 ): Promise<RebalanceRunResult> {
   const now = new Date().toISOString();
   const swapUsd = r.swaps.filter((s) => s.ok).reduce((a, s) => a + s.usd, 0);
   const saved = await updateEnrollment(enrollment.userId, enrollment.basketId, (cur) => {
-    if (!cur) return null; // unenrolled mid-run: nothing to write
-    const next: AutoEnrollment = { ...cur, amounts: { ...cur.amounts }, meta: { ...cur.meta, ...r.meta }, lastCheckedAt: now };
-    for (const [mint, d] of r.delta ?? []) {
-      next.amounts[mint] = d >= 0n ? addRaw(next.amounts[mint], d) : subRaw(next.amounts[mint], -d);
-      if (next.amounts[mint] === "0") delete next.amounts[mint];
-    }
+    if (!cur || cur.enrolledAt !== enrollment.enrolledAt || cur.walletId !== enrollment.walletId) return cur ?? null;
+    const next: AutoEnrollment = { ...cur, lastCheckedAt: now };
     if (r.month) next.lastMonth = r.month;
-    if (swapUsd > 0) next.lastRebalancedAt = now;
     // "On target" checks are not history; a repeated cron error only refreshes its timestamp.
     if (r.status !== "skipped" || trigger === "manual") {
       const entry: RebalanceHistoryEntry = { at: now, trigger, status: r.status, summary: r.summary, swapUsd, swaps: r.swaps };

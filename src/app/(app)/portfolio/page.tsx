@@ -23,5 +23,5 @@ export default async function Portfolio() {
       spark: sparkOf(b.series, fundamental ? 365 : 30),
     };
   });
-  return <PortfolioClient baskets={baskets} tokens={live.tokens} solPrice={live.solPrice} />;
+  return <PortfolioClient baskets={baskets} tokens={live.tokens} />;
 }

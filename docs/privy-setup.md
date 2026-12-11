@@ -1,6 +1,6 @@
 # Privy setup for automatic rebalancing
 
-folio rebalances baskets automatically by signing Jupiter Ultra swaps from your Privy embedded Solana wallet using a revocable **Key Quorum (session signer)**. A **Solana policy** restricts that signer to Jupiter swap instructions so the server cannot withdraw funds to external wallets.
+Folio can sign Jupiter swaps for an enrolled Privy embedded wallet. This requires a revocable key quorum and a Solana policy. Review the [limits of delegated signing and settlement recovery](audit.md#remaining-exposure) before enabling it. Check that the deployed policy matches your intended permissions, including for previously delegated wallets.
 
 Everything below goes in `.env.local` (see `.env.example`).
 
@@ -43,7 +43,7 @@ Privy no longer generates authorization private keys in the browser. To set it u
 3. Paste the contents of `public.pem` into **Public keys**, set **Authorization threshold** to `1`, name it `folio-rebalancer`, and create it.
 4. Copy the resulting **Key Quorum ID** to `NEXT_PUBLIC_PRIVY_SIGNER_ID`.
 5. Copy the base64 body of `private-pkcs8.pem` (single line without `BEGIN/END` headers, or full PEM — `src/server/privy.ts` normalizes both) to `PRIVY_AUTHORIZATION_PRIVATE_KEY`.
-6. *(Optional but recommended)* Under **Wallet infrastructure → Policies → New policy**, choose **Solana**, add the Jupiter-only `signTransaction` `ALLOW` rules below, and copy the **Policy ID** to `NEXT_PUBLIC_PRIVY_POLICY_ID`:
+6. **Required for automation.** Under **Wallet infrastructure → Policies → New policy**, choose **Solana**, add the Jupiter-only `signTransaction` `ALLOW` rules below, and copy the **Policy ID** to `NEXT_PUBLIC_PRIVY_POLICY_ID`:
 
 ```json
 {
@@ -110,7 +110,7 @@ Privy no longer generates authorization private keys in the browser. To set it u
 }
 ```
 
-> **Note on native SOL wrap:** Because this strict policy omits System `Transfer`, legs that spend native SOL (only possible when a basket has leftover SOL weight) are run last and skipped safely so you can confirm them manually. SPL-to-SPL rebalances run 100% automatically.
+> This policy omits System transfers. A swap requiring native SOL wrapping may be rejected. Review each result before making a manual trade. A failed or incomplete policy setup leaves automated trading disabled. Rerun setup to reuse the saved signer and retry policy creation.
 
 ---
 

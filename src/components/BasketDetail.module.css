@@ -87,13 +87,14 @@
 .runHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .runTotal { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .progress { height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; }
-.progress i { display: block; height: 100%; background: var(--ink); transition: width 0.3s var(--ease-out); }
+.progress i { display: block; height: 100%; background: var(--ink); transform-origin: left; transition: transform 180ms linear; }
 .runItem.runItem { display: block; }
 .runLine { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .legLabel { font-weight: 500; }
 .tx { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .tx:hover { text-decoration-color: currentColor; }
-.retry { font: 500 13px var(--font-sans); text-decoration: underline; text-underline-offset: 3px; }
+.breakdown summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
+.breakdown dd { overflow-wrap: anywhere; }
 .legErr { padding: 0 0 8px 28px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
 
 .textBtn { justify-self: center; padding: 6px 4px; font: 500 13px var(--font-sans); color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
@@ -164,6 +165,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dock, .progress i { transition: none; }
+  .spin { animation: none; }
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }

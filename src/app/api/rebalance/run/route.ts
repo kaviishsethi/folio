@@ -15,9 +15,12 @@ export async function POST(req: Request) {
     if (limitedUser) return limitedUser;
 
     if (!wallet) throw new HttpError(400, "No Solana account found");
-    const { basketId } = (await req.json().catch(() => ({}))) as { basketId?: unknown };
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Invalid run request");
+    const { basketId, all } = body;
+    if (all !== true && !basketId) throw new HttpError(400, "Choose a basket or explicitly request all");
     if (basketId !== undefined && typeof basketId !== "string") throw new HttpError(400, "bad basketId");
-    const mine = await listEnrollments((e) => e.userId === userId && (basketId ? e.basketId === basketId : e.enabled));
+    const mine = await listEnrollments((e) => e.userId === userId && e.enabled && (!basketId || e.basketId === basketId));
     if (basketId && mine.length === 0) throw new HttpError(404, "Not enrolled in this basket");
     const results: RebalanceRunResult[] = [];
     for (const e of mine) {

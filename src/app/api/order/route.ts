@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getJupHeaders, getUltraBase, isMint } from "@/server/jupiter";
+import { getJupHeaders, JUPITER_SWAP } from "@/server/jupiter-api";
+import { isMint } from "@/server/jupiter";
 import { logError } from "@/server/log";
 import { rateLimitResponse } from "@/server/rate-limit";
 import { U64_MAX } from "@/server/tx-verify";
 
-// GET /api/order?inputMint&outputMint&amount&taker → Jupiter Ultra order (unsigned tx).
+// GET /api/order?inputMint&outputMint&amount&taker → Jupiter order (unsigned tx).
 export async function GET(req: NextRequest) {
   const limited = rateLimitResponse(req, { bucket: "order", limit: 60, windowMs: 60_000 });
   if (limited) return limited;
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
   ) {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
-  const url = `${getUltraBase()}/order?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}${taker ? `&taker=${taker}` : ""}`;
+  const url = `${JUPITER_SWAP}/order?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}${taker ? `&taker=${taker}` : ""}`;
   try {
     const res = await fetch(url, { headers: getJupHeaders(), cache: "no-store", signal: AbortSignal.timeout(15_000) });
     const body = await res.json().catch(() => ({ error: `Jupiter ${res.status}` }));

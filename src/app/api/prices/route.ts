@@ -10,6 +10,7 @@ export async function GET(req: NextRequest) {
   const limited = rateLimitResponse(req, { bucket: "prices", limit: 60, windowMs: 60_000 });
   if (limited) return limited;
 
+  if (!process.env.COINGECKO_API_KEY) return NextResponse.json({});
   const known = allTokens();
   const requested = [
     ...new Set(

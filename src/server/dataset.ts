@@ -1,49 +1,39 @@
 import "server-only";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { Dataset } from "@/engine/types";
+import { DAY, type Dataset } from "@/engine/types";
+import manifest from "../../data/manifest.json" with { type: "json" };
+import baskets from "../../data/baskets.json" with { type: "json" };
 
-let cachedDataset: Dataset | null = null;
+type Publication = { snapshot: string; dataset: string };
+let cachedDataset: Dataset | undefined;
 
-function findCacheDatasetPath(): string | null {
-  const cacheRoot = join(process.cwd(), "data", "cache");
-  if (!existsSync(cacheRoot)) return null;
-  const newest = readdirSync(cacheRoot)
-    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-    .sort()
-    .pop();
-  if (!newest) return null;
-  const file = join(cacheRoot, newest, "dataset.json");
-  return existsSync(file) ? file : null;
+/** Hash the exact uncompressed bytes the pipeline wrote before trusting their contents. */
+export function loadDatasetFromGz(path: string, expected: Publication = manifest): Dataset {
+  const bytes = gunzipSync(readFileSync(/*turbopackIgnore: true*/ path));
+  if (createHash("sha256").update(bytes).digest("hex") !== expected.dataset) {
+    throw new Error("Historical dataset hash does not match the manifest");
+  }
+  const ds = JSON.parse(bytes.toString("utf8")) as Dataset;
+  if (ds.snapshot !== expected.snapshot || Date.parse(ds.start) + (ds.days - 1) * DAY !== Date.parse(ds.snapshot)) {
+    throw new Error("Historical dataset date does not match the manifest");
+  }
+  return ds;
 }
 
-function bundledGzPath(): string {
-  return join(process.cwd(), "data", "dataset.json.gz");
-}
-
-/** Load a gzip-compressed Dataset snapshot from disk. */
-export function loadDatasetFromGz(gzPath: string): Dataset {
-  return JSON.parse(gunzipSync(readFileSync(/*turbopackIgnore: true*/ gzPath)).toString("utf8")) as Dataset;
-}
-
-/** Returns true when either a local cached snapshot or the bundled gzip snapshot is available. */
-export function hasFundamentalDataset(): boolean {
-  return findCacheDatasetPath() !== null || existsSync(bundledGzPath());
-}
-
-/** Load the newest cached point-in-time dataset (falling back to bundled data/dataset.json.gz) once into server memory. */
+/** A fetch in progress in data/cache must never change the builder's inputs. */
 export function loadFundamentalDataset(): Dataset {
-  if (cachedDataset) return cachedDataset;
-  const cacheFile = findCacheDatasetPath();
-  if (cacheFile) {
-    cachedDataset = JSON.parse(readFileSync(/*turbopackIgnore: true*/ cacheFile, "utf8")) as Dataset;
-    return cachedDataset;
+  if (manifest.snapshot !== baskets.snapshot) throw new Error("Basket and dataset publication dates differ");
+  return (cachedDataset ??= loadDatasetFromGz(join(process.cwd(), "data", "dataset.json.gz")));
+}
+
+export function hasFundamentalDataset(): boolean {
+  try {
+    loadFundamentalDataset();
+    return true;
+  } catch {
+    return false;
   }
-  const gzFile = bundledGzPath();
-  if (existsSync(gzFile)) {
-    cachedDataset = loadDatasetFromGz(gzFile);
-    return cachedDataset;
-  }
-  throw new Error("Historical dataset not found. Run `npm run data` first.");
 }

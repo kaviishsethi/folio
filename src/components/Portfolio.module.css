@@ -92,3 +92,9 @@
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
 }
+
+button.row { width: calc(100% + 24px); text-align: left; font: inherit; }
+.custom { display: grid; place-items: center; aspect-ratio: 16/9; background: var(--fill); border-radius: var(--radius-card); font-size: 13px; }
+.name, .spark { overflow-wrap: anywhere; }
+span.spark { color: var(--ink-2); font-size: 13px; }
+@media (max-width: 760px) { button.row { width: calc(100% + 16px); } }

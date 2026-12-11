@@ -135,11 +135,11 @@ export function verifyDepositTransaction(signedBase64: string, expectedDestinati
 }
 
 /**
- * Defense-in-depth check on Jupiter Ultra transactions before signing with the
+ * Defense-in-depth check on Jupiter transactions before signing with the
  * delegated Privy session key: verifies fee payer, Jupiter invocation, and blocks
  * arbitrary token transfers/burns/approvals or external SOL transfers.
  */
-export function verifyRebalanceTransaction(unsignedBase64: string, walletAddress: string, allowNativeSolInput: boolean): void {
+export function verifyRebalanceTransaction(unsignedBase64: string, walletAddress: string, nativeInput: bigint): void {
   const tx = decodeVersionedTx(unsignedBase64);
   const keys = tx.message.staticAccountKeys;
   const walletKey = new PublicKey(walletAddress);
@@ -151,6 +151,7 @@ export function verifyRebalanceTransaction(unsignedBase64: string, walletAddress
   const ixs = tx.message.compiledInstructions;
   if (ixs.length === 0) throw new Error("Empty rebalance transaction");
 
+  let wrapped = 0n;
   let hasJupiterIx = false;
   for (const ix of ixs) {
     if (ix.programIdIndex >= keys.length) {
@@ -166,6 +167,11 @@ export function verifyRebalanceTransaction(unsignedBase64: string, walletAddress
     }
     if (prog.equals(COMPUTE_BUDGET_PROGRAM_ID) || prog.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) {
       continue;
+    }
+    if ((prog.equals(TOKEN_PROGRAM_ID) || prog.equals(TOKEN_2022_PROGRAM_ID)) && data[0] === TOKEN_CLOSE_ACCOUNT_IX) {
+      if (ix.accountKeyIndexes[1] !== 0 || ix.accountKeyIndexes[2] !== 0) {
+        throw new Error("Account closure must return rent to the delegated wallet");
+      }
     }
     if (prog.equals(TOKEN_PROGRAM_ID)) {
       const tag = data[0];
@@ -183,15 +189,18 @@ export function verifyRebalanceTransaction(unsignedBase64: string, walletAddress
     }
     if (prog.equals(SystemProgram.programId)) {
       if (
-        !allowNativeSolInput ||
+        nativeInput <= 0n ||
         data.length !== 12 ||
         data.readUInt32LE(0) !== SYSTEM_TRANSFER_IX ||
-        ix.accountKeyIndexes.length < 2 ||
+        ix.accountKeyIndexes.length !== 2 ||
+        ix.accountKeyIndexes[0] !== 0 ||
         ix.accountKeyIndexes[1] >= keys.length ||
         !keys[ix.accountKeyIndexes[1]].equals(wsolAta)
       ) {
         throw new Error("Disallowed System Program instruction in rebalance transaction");
       }
+      wrapped += data.readBigUInt64LE(4);
+      if (wrapped > nativeInput) throw new Error("SOL wrap exceeds planned input");
       continue;
     }
     throw new Error(`Disallowed program in rebalance transaction: ${progId}`);

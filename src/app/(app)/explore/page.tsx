@@ -22,5 +22,5 @@ export default async function Home() {
       spark: sparkOf(b.series, days),
     };
   });
-  return <ExploreClient baskets={baskets} />;
+  return <ExploreClient baskets={baskets} snapshot={live.snapshot} />;
 }

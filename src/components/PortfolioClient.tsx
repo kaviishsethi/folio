@@ -10,9 +10,22 @@ import { Sparkline } from "./LineChart";
 import { TokenAvatar } from "./TokenAvatar";
 import { useFolioAuth } from "./Wallet";
 import { AutoRebalanceOverview } from "./AutoRebalanceCard";
-import { useLastWallet, usePositions } from "@/lib/positions";
-import { LAMPORTS, SOL_MINT, USDC_MINT, buildMintIndex, planRebalance, shortAddr, valueHoldings, type WalletBalances } from "@/lib/rebalance-plan";
-import { balances } from "@/lib/swaps";
+import { Sheet } from "./Sheet";
+import { StandaloneTrade } from "./TradePanel";
+import { allocateBook } from "@/lib/trade";
+import { usePositions } from "@/lib/positions";
+import {
+  LAMPORTS,
+  SOL_MINT,
+  USDC_MINT,
+  buildMintIndex,
+  planRebalance,
+  shortAddr,
+  valueHoldings,
+  type WalletBalances,
+} from "@/lib/rebalance-plan";
+import { balances, fetchPrices } from "@/lib/swaps";
+import { STRATEGIES } from "@/engine/strategies";
 import { pct, usd } from "@/lib/format";
 import s from "./Portfolio.module.css";
 
@@ -29,21 +42,26 @@ export type PortfolioBasket = {
   spark: number[];
 };
 
-type Props = { baskets: PortfolioBasket[]; tokens: Record<string, TokenMeta>; solPrice: number };
+type Props = { baskets: PortfolioBasket[]; tokens: Record<string, TokenMeta> };
 
 const signed = (x: number) => `${x >= 0 ? "+" : "−"}${usd(Math.abs(x))}`;
 const nextMonthStart = (iso: string) => {
   const d = new Date(iso + "T00:00:00Z");
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 };
 
-export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
+export function PortfolioClient({ baskets, tokens }: Props) {
   const { connecting } = useWallet();
   const { activeAddress, privyConfigured, login } = useFolioAuth();
-  const stored = useLastWallet();
-  const wallet = activeAddress ?? stored;
+  const wallet = activeAddress;
+  const [selected, setSelected] = useState<{ owner: string; basket: PortfolioBasket } | null>(null);
+  const selection = selected?.owner === wallet ? selected.basket : null;
   const autoRefs = useMemo(() => baskets.map((b) => ({ id: b.id, name: b.name, kind: b.kind })), [baskets]);
-  const { book } = usePositions(wallet);
+  const { book, corrupt } = usePositions(wallet);
 
   const byMint = useMemo(
     () => buildMintIndex({ saved: Object.values(book).flatMap((p) => (p.meta ? [p.meta] : [])), tokens }),
@@ -55,7 +73,7 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
   const [balErr, setBalErr] = useState<string | null>(null);
   const bal = balState && wallet && balState.owner === wallet ? balState.data : null;
   const balFailed = balErr != null && balErr === wallet;
-  const [prices, setPrices] = useState<Record<string, number> | null>(null);
+  const [quote, setQuote] = useState<{ key: string; prices: Record<string, number> } | null>(null);
   const [tick, setTick] = useState(0);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<"baskets" | "tokens">("baskets");
@@ -67,6 +85,8 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
     return [...ids].sort().join(",");
   }, [book, byMint]);
 
+  const key = JSON.stringify([wallet, priceIds, tick]);
+  const prices = quote?.key === key ? quote.prices : null;
   useEffect(() => {
     if (!wallet) return;
     const ac = new AbortController();
@@ -81,14 +101,14 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
           throw e;
         },
       ),
-      fetch(`/api/prices?ids=${priceIds}`, { signal: ac.signal })
-        .then((r) => (r.ok ? r.json() : Promise.reject()))
-        .then((p: Record<string, number>) => setPrices(p)),
+      fetchPrices(priceIds, ac.signal).then((prices) => {
+        if (!ac.signal.aborted) setQuote({ key, prices });
+      }),
     ]).finally(() => {
       if (!ac.signal.aborted) setLoading(false);
     });
     return () => ac.abort();
-  }, [wallet, priceIds, tick]);
+  }, [wallet, priceIds, key]);
 
   const refresh = () => {
     setLoading(true);
@@ -107,30 +127,44 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
     }
   };
 
-  // Each basket's amounts are clamped to what the wallet still holds.
-  const held = baskets.flatMap((b) => {
-    const pos = book[b.id];
-    if (!pos) return [];
-    const v = valueHoldings({ amounts: pos.amounts, byMint, prices, solPrice, bal });
+  // A saved position remains accessible if its strategy disappears from the live catalog.
+  const allocated = allocateBook(book, bal);
+  const held = Object.entries(allocated).flatMap(([id, pos]) => {
+    const listed = baskets.find((b) => b.id === id);
+    const b: PortfolioBasket = listed ?? {
+      id,
+      name: pos.customName ?? STRATEGIES.find((s) => s.id === id)?.name ?? "Saved position",
+      kind: "strategy",
+      month: pos.month,
+      subtitle: "",
+      rows: [],
+      sol: 0,
+      ret: null,
+      spark: [],
+    };
+    const v = valueHoldings({ amounts: pos.amounts, byMint, prices, solPrice: 0, bal });
     if (!v.owned) return [];
-    const ready = planRebalance({
-      kind: b.kind,
-      basketMonth: b.month,
-      positionMonth: pos.month,
-      rows: b.rows,
-      solWeight: b.sol,
-      lines: v.lines,
-      value: v.value,
-      byMint,
-      priceOf: v.priceOf,
-      decimalsOf: v.decimalsOf,
-      gateFundamentalMonth: true,
-    }).needsRebalance;
-    return [{ b, pos, lines: v.lines, value: v.value, ready }];
+    const complete = !!bal && v.lines.every((l) => !l.raw || v.priceOf(l.mint) > 0);
+    const ready =
+      !!listed &&
+      complete &&
+      planRebalance({
+        kind: b.kind,
+        basketMonth: b.month,
+        positionMonth: pos.month,
+        rows: b.rows,
+        solWeight: b.sol,
+        lines: v.lines,
+        value: v.value,
+        byMint,
+        priceOf: v.priceOf,
+        decimalsOf: v.decimalsOf,
+        gateFundamentalMonth: true,
+      }).legs.length > 0;
+    return [{ b, pos, lines: v.lines, value: v.value, ready, complete, listed: !!listed }];
   });
 
-  const priced = prices != null;
-  const effectiveSolPrice = prices?.solana ?? solPrice;
+  const effectiveSolPrice = prices?.solana ?? 0;
   const heldSolLamports = held.reduce(
     (a, h) => a + h.lines.filter((l) => l.mint === SOL_MINT).reduce((sum, l) => sum + l.raw, 0n),
     0n,
@@ -148,14 +182,18 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
     : 0;
   const cashUsd = bal ? freeSolAmt * effectiveSolPrice + freeUsdcAmt : 0;
 
+  const priced = !!bal && !balFailed && held.every((h) => h.complete) && (!freeSolAmt || effectiveSolPrice > 0);
   const basketTotal = held.reduce((a, h) => a + h.value, 0);
   const netWorth = basketTotal + cashUsd;
+  const basisKnown = held.every((h) => h.pos.invested > 0);
   const invested = held.reduce((a, h) => a + h.pos.invested, 0);
   const pnl = basketTotal - invested;
 
   const byToken = new Map<string, number>();
   for (const h of held) for (const l of h.lines) if (l.value > 0) byToken.set(l.mint, (byToken.get(l.mint) ?? 0) + l.value);
-  const exposure = [...byToken.entries()].map(([mint, value]) => ({ mint, value, meta: byMint[mint] })).sort((a, b) => b.value - a.value);
+  const exposure = [...byToken.entries()]
+    .map(([mint, value]) => ({ mint, value, meta: byMint[mint] }))
+    .sort((a, b) => b.value - a.value);
 
   const suggestions = useMemo(
     () =>
@@ -173,12 +211,16 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
           <div>
             <span className="lbl">Portfolio</span>
             <h1 className={s.signedOutTitle}>Your baskets, cash and auto-rebalance in one place.</h1>
-            <p className={s.signedOutLead}>Sign in to see what you hold. Tokens stay in your own wallet; folio never holds your money.</p>
+            <p className={s.signedOutLead}>
+              Sign in to see what you hold. Tokens stay in your own wallet; folio never holds your money.
+            </p>
             <div className={s.ctas}>
               <button type="button" className="btn ink" onClick={login} disabled={connecting}>
                 {connecting ? "Connecting…" : privyConfigured ? "Sign in" : "Connect wallet"}
               </button>
-              <Link href="/explore" className="btn">Explore baskets</Link>
+              <Link href="/explore" className="btn">
+                Explore baskets
+              </Link>
             </div>
           </div>
         </section>
@@ -187,27 +229,43 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
     );
   }
 
-  const balancesReady = bal != null;
-  const figure = balancesReady && (priced || held.length === 0) ? usd(netWorth) : "—";
+  const balancesReady = bal != null && !balFailed;
+  const figure = balancesReady && priced ? usd(netWorth) : "—";
 
   return (
     <div className={`wrap ${s.page}`}>
+      {corrupt && (
+        <div role="alert" className="alert">
+          Some saved positions could not be read. Check your wallet for all holdings.
+        </div>
+      )}
       <section className={s.top}>
         <div className={s.lead}>
           <div className={s.labelRow}>
             <span className="lbl">
-              Your account · {held.length === 0 ? "no baskets yet" : `${held.length} basket${held.length === 1 ? "" : "s"}`}
+              Tracked on this device ·{" "}
+              {held.length === 0 ? "no baskets yet" : `${held.length} basket${held.length === 1 ? "" : "s"}`}
             </span>
-            <button type="button" className="icon-btn" onClick={refresh} aria-label="Refresh balances and prices" disabled={loading}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={refresh}
+              aria-label="Refresh balances and prices"
+              disabled={loading}
+            >
               <RefreshCw size={15} strokeWidth={2} aria-hidden className={loading ? s.spin : undefined} />
             </button>
           </div>
-          <div className={s.figVal} aria-live="polite">{figure}</div>
+          <div className={s.figVal} aria-live="polite">
+            {figure}
+          </div>
           <p className={s.figSub}>
             {balFailed ? (
               "Couldn't load your wallet balances."
             ) : !balancesReady ? (
               "Loading balances…"
+            ) : !basisKnown ? (
+              "Purchase cost unavailable for some holdings."
             ) : invested > 0 && priced ? (
               <>
                 <b>
@@ -215,8 +273,8 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
                 </b>{" "}
                 <span className="dim">on {usd(invested)} put in, after swap costs</span>
               </>
-            ) : held.length > 0 && !priced ? (
-              <span className="dim">Live prices unavailable; basket values will update on refresh.</span>
+            ) : !priced ? (
+              <span className="dim">Live prices unavailable. Refresh to try again.</span>
             ) : (
               <span className="dim">Nothing invested yet.</span>
             )}
@@ -224,7 +282,9 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
           {balFailed && (
             <div className={`alert ${s.err}`} role="alert">
               Solana RPC didn&apos;t answer. Your funds are unaffected.{" "}
-              <button type="button" className={s.textBtn} onClick={refresh}>Try again</button>
+              <button type="button" className={s.textBtn} onClick={refresh}>
+                Try again
+              </button>
             </div>
           )}
           <dl className={s.split}>
@@ -234,21 +294,25 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
             </div>
             <div>
               <dt className="lbl">Not invested</dt>
-              <dd className={s.splitFig}>{balancesReady ? usd(cashUsd) : "—"}</dd>
+              <dd className={s.splitFig}>{balancesReady && (!freeSolAmt || effectiveSolPrice > 0) ? usd(cashUsd) : "—"}</dd>
             </div>
             <div>
               <dt className="lbl">Put in</dt>
-              <dd className={s.splitFig}>{usd(invested)}</dd>
+              <dd className={s.splitFig}>{basisKnown ? usd(invested) : "—"}</dd>
             </div>
           </dl>
         </div>
 
         <aside className={s.aside} aria-label="Cash and automation">
           <section className={`card ${s.add}`} aria-labelledby="pf-add-h">
-            <h2 id="pf-add-h" className={s.cardTitle}>Add money</h2>
-            <p className="lbl">Send USDC or SOL on Solana to your folio address. Only you can move it.</p>
+            <h2 id="pf-add-h" className={s.cardTitle}>
+              Add money
+            </h2>
+            <p className="lbl">Send USDC or SOL on Solana to your connected address.</p>
             <div className={s.addr}>
-              <span className="num" title={wallet}>{shortAddr(wallet)}</span>
+              <span className="num" title={wallet}>
+                {shortAddr(wallet)}
+              </span>
               <button type="button" className="btn sm" onClick={copyAddr}>
                 {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
                 {copied ? "Copied" : "Copy"}
@@ -257,7 +321,11 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
             <dl className={s.cash}>
               <div className="trade-row">
                 <dt>SOL</dt>
-                <dd>{bal ? `${solAmt.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 4 })} · ${usd(solAmt * effectiveSolPrice)}` : "—"}</dd>
+                <dd>
+                  {bal
+                    ? `${solAmt.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 4 })}${effectiveSolPrice ? ` · ${usd(solAmt * effectiveSolPrice)}` : ""}`
+                    : "—"}
+                </dd>
               </div>
               <div className="trade-row">
                 <dt>USDC</dt>
@@ -272,55 +340,108 @@ export function PortfolioClient({ baskets, tokens, solPrice }: Props) {
         </aside>
       </section>
 
+      {selection && (
+        <Sheet
+          open
+          title={selection.name}
+          onClose={() => {
+            setSelected(null);
+            refresh();
+          }}
+        >
+          <StandaloneTrade
+            cost={0}
+            view={{ ...selection, rows: [], out: [], custom: !!book[selection.id]?.customName, sellOnly: true }}
+          />
+        </Sheet>
+      )}
       {held.length > 0 ? (
         <section className={s.section} aria-labelledby="pf-pos-h">
           <div className={s.bar}>
             <div className={s.barLeft}>
               <h2 id="pf-pos-h">Your baskets</h2>
               <div className="seg" role="tablist" aria-label="Group by">
-                <button type="button" role="tab" aria-selected={tab === "baskets"} className={tab === "baskets" ? "on" : ""} onClick={() => setTab("baskets")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "baskets"}
+                  className={tab === "baskets" ? "on" : ""}
+                  onClick={() => setTab("baskets")}
+                >
                   Baskets
                 </button>
-                <button type="button" role="tab" aria-selected={tab === "tokens"} className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "tokens"}
+                  className={tab === "tokens" ? "on" : ""}
+                  onClick={() => setTab("tokens")}
+                >
                   Tokens
                 </button>
               </div>
             </div>
             <div className={`lbl ${s.cols}`}>
-              <span>{tab === "baskets" ? "Basket, last 12 months" : "Share of baskets"}</span>
+              <span>{tab === "baskets" ? "Basket · reference history" : "Share of baskets"}</span>
               <span>{tab === "baskets" ? "Your value · gain" : "Your value"}</span>
             </div>
           </div>
 
           {tab === "baskets" ? (
             <ul className={s.rows}>
-              {held.map(({ b, pos, value, ready }, i) => {
-                const gain = pos.invested > 0 && priced ? value - pos.invested : null;
+              {held.map(({ b, pos, value, ready, complete, listed, lines }, i) => {
+                const gain = pos.invested > 0 && complete ? value - pos.invested : null;
                 const share = netWorth > 0 && priced ? Math.round((value / netWorth) * 100) : null;
-                const when = b.kind === "fundamental" ? `next rebalance ${nextMonthStart(b.month)}` : "re-picked every 15 minutes";
+                const when = !listed
+                  ? "View holdings or sell"
+                  : b.kind === "fundamental"
+                    ? `next rebalance ${nextMonthStart(b.month)}`
+                    : "re-picked every 15 minutes";
+                const content = (
+                  <>
+                    {pos.customName ? <span className={s.custom}>Custom</span> : <Cover id={b.id} kind={b.kind} eager={i < 3} />}
+                    <span className={s.text}>
+                      <span className={s.name}>{b.name}</span>
+                      <span className={s.sub}>
+                        {share != null && `${share}% of your account · `}
+                        {ready ? "rebalance ready" : when}
+                      </span>
+                    </span>
+                    {listed ? (
+                      <Sparkline points={b.spark} className={s.spark} />
+                    ) : (
+                      <span className={s.spark}>
+                        {lines
+                          .filter((l) => l.raw)
+                          .map((l) => l.symbol)
+                          .join(" · ")}
+                      </span>
+                    )}
+                    <span className={s.ret}>
+                      <span className={s.rv}>{complete && !balFailed ? usd(value) : "—"}</span>
+                      <span className={s.vs}>{gain == null ? "—" : `${signed(gain)} · ${pct(value / pos.invested - 1)}`}</span>
+                    </span>
+                  </>
+                );
                 return (
                   <li key={b.id}>
-                    <Link href={`/b/${b.id}`} className={s.row}>
-                      <Cover id={b.id} kind={b.kind} eager={i < 3} />
-                      <span className={s.text}>
-                        <span className={s.name}>{b.name}</span>
-                        <span className={s.sub}>
-                          {share != null && `${share}% of your account · `}
-                          {ready ? "rebalance ready" : when}
-                        </span>
-                      </span>
-                      <Sparkline points={b.spark} className={s.spark} />
-                      <span className={s.ret}>
-                        <span className={s.rv}>{priced ? usd(value) : "—"}</span>
-                        <span className={s.vs}>{gain == null ? "—" : `${signed(gain)} · ${pct(value / pos.invested - 1)}`}</span>
-                      </span>
-                    </Link>
+                    {listed ? (
+                      <Link href={`/b/${b.id}`} className={s.row}>
+                        {content}
+                      </Link>
+                    ) : (
+                      <button type="button" className={s.row} onClick={() => setSelected({ owner: wallet, basket: b })}>
+                        {content}
+                      </button>
+                    )}
                   </li>
                 );
               })}
             </ul>
-          ) : exposure.length === 0 && !priced ? (
-            <p className="lbl" style={{ padding: "20px 0" }}>Loading token prices…</p>
+          ) : !priced ? (
+            <p className="lbl" style={{ padding: "20px 0" }}>
+              Complete prices are needed to calculate token exposure.
+            </p>
           ) : (
             <ul className={s.rows}>
               {exposure.map((e) => (
