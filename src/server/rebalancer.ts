@@ -1,9 +1,7 @@
 import "server-only";
 import {
-  REBALANCE_INTERVALS,
   type AutoEnrollmentPublic,
   type RebalanceHistoryEntry,
-  type RebalanceInterval,
   type RebalanceRunResult,
   type RebalanceStatus,
   type RebalanceSwapLog,
@@ -18,40 +16,33 @@ import {
   addRaw,
   buildMintIndex,
   defaultInterval,
+  isIntervalDue,
   planRebalance,
   readableSwapError,
+  shortAddr,
   subRaw,
   valueHoldings,
 } from "@/lib/rebalance-plan";
 import { cachedPrices } from "./coingecko";
-import { ULTRA, jupHeaders } from "./jupiter";
-import { getLive, type BasketView, type LiveState } from "./live";
+import { getJupHeaders, getUltraBase } from "./jupiter";
+import { getLive, type LiveState } from "./live";
+import { logError, logInfo, logWarn } from "./log";
 import { isPrivySignerConfigured, signSolanaTxWithPrivy } from "./privy";
 import { listEnrollments, toPublic, updateEnrollment, type AutoEnrollment } from "./rebalance-store";
 import { fetchSolanaBalances } from "./solana";
+import { verifyRebalanceTransaction } from "./tx-verify";
+
+export { isIntervalDue };
 
 const HISTORY = 20;
-const INTERVAL_MS = Object.fromEntries(REBALANCE_INTERVALS.map((i) => [i.id, i.ms])) as Record<RebalanceInterval, number>;
-const CLOCK_GRACE_MS = 60_000;
-
-/** Returns whether a scheduled cron check is due for this enrollment's chosen interval. */
-export function isIntervalDue(enrollment: AutoEnrollment, view: BasketView, nowMs = Date.now()): { due: boolean; nextDueAt?: string } {
-  const interval = enrollment.interval ?? defaultInterval(view.kind);
-  // Monthly fundamentals follow the 1st-of-month snapshot cycle directly.
-  if (view.kind === "fundamental" && interval === "monthly") {
-    return { due: enrollment.lastMonth < view.month };
-  }
-  const anchorIso = enrollment.lastRebalancedAt ?? enrollment.enrolledAt;
-  const anchorMs = Date.parse(anchorIso);
-  if (!Number.isFinite(anchorMs)) return { due: true };
-  const period = INTERVAL_MS[interval] ?? INTERVAL_MS.daily;
-  if (nowMs - anchorMs >= period - CLOCK_GRACE_MS) return { due: true };
-  return { due: false, nextDueAt: new Date(anchorMs + period).toISOString() };
-}
 
 type Meta = AutoEnrollmentPublic["meta"][string];
 type Order = { requestId?: string; transaction?: string | null; outAmount?: string; errorCode?: number; errorMessage?: string; error?: string };
 type Exec = { status?: string; signature?: string; error?: string; inputAmountResult?: string; outputAmountResult?: string };
+
+function safeRawBigInt(v: string | undefined, fallback: bigint): bigint {
+  return typeof v === "string" && /^\d{1,40}$/.test(v) ? BigInt(v) : fallback;
+}
 
 // One run per wallet at a time so concurrent baskets on the same wallet never race on SOL fees or shared mints.
 const g = globalThis as typeof globalThis & { __folioRebalanceRunning?: Set<string> };
@@ -73,6 +64,7 @@ export async function runAutoRebalanceForEnrollment(
   try {
     return await rebalance(enrollment, trigger, preloadedLive);
   } catch (e) {
+    logError("rebalance.error", e, { basketId: enrollment.basketId, wallet: shortAddr(enrollment.walletAddress), trigger });
     return record(enrollment, trigger, { status: "error", summary: readableSwapError((e as Error).message ?? "Rebalance failed", 120), swaps: [] });
   } finally {
     running.delete(key);
@@ -119,6 +111,14 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
     bal,
     fallbackPrices: rowPrices,
   });
+  const missingHeld = lines.find((l) => l.raw > 0n && !(priceOf(l.mint) > 0));
+  if (missingHeld) {
+    return record(enrollment, trigger, { status: "error", summary: `Price unavailable for ${missingHeld.symbol}`, swaps: [] });
+  }
+  const missingTarget = view.rows.find((r) => !(priceOf(r.mint) > 0));
+  if (missingTarget) {
+    return record(enrollment, trigger, { status: "error", summary: `Price unavailable for ${missingTarget.symbol}`, swaps: [] });
+  }
   if (value < DUST_USD) return record(enrollment, trigger, { status: "skipped", summary: "No balance held", swaps: [] });
 
   const plan = planRebalance({
@@ -150,6 +150,8 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
   }
 
   // ---- Execute one leg at a time (one wallet: no competing blockhashes or SOL races) ----
+  const ultra = getUltraBase();
+  const jupHeaders = getJupHeaders();
   const swaps: RebalanceSwapLog[] = [];
   const delta = new Map<string, bigint>();
   const bump = (mint: string, by: bigint) => delta.set(mint, (delta.get(mint) ?? 0n) + by);
@@ -163,10 +165,18 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
     }
     try {
       const q = new URLSearchParams({ inputMint: leg.inputMint, outputMint: leg.outputMint, amount: leg.amount.toString(), taker: enrollment.walletAddress });
-      const orderRes = await fetch(`${ULTRA}/order?${q}`, { headers: jupHeaders, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      const orderRes = await fetch(`${ultra}/order?${q}`, { headers: jupHeaders, cache: "no-store", signal: AbortSignal.timeout(15_000) });
       const o = (await orderRes.json().catch(() => ({ error: `Jupiter ${orderRes.status}` }))) as Order;
       if (!orderRes.ok || !o.transaction || !o.requestId || o.errorCode != null || o.errorMessage || o.error) {
         log.error = readableSwapError(o.errorMessage ?? o.error ?? (orderRes.ok ? "No route" : `Jupiter ${orderRes.status}`), 120);
+        continue;
+      }
+      try {
+        verifyRebalanceTransaction(o.transaction, enrollment.walletAddress, leg.inputMint === SOL_MINT);
+      } catch (e) {
+        const reason = readableSwapError((e as Error).message || "Unsafe swap transaction", 120);
+        logWarn("rebalance.tx_rejected", { basketId: enrollment.basketId, wallet: shortAddr(enrollment.walletAddress), leg: leg.label, reason });
+        log.error = reason;
         continue;
       }
       let signedTransaction: string;
@@ -178,7 +188,7 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
         log.error = fatal;
         continue;
       }
-      const res = await fetch(`${ULTRA}/execute`, {
+      const res = await fetch(`${ultra}/execute`, {
         method: "POST",
         headers: { ...jupHeaders, "content-type": "application/json" },
         body: JSON.stringify({ signedTransaction, requestId: o.requestId }),
@@ -192,8 +202,8 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
       }
       log.ok = true;
       log.signature = x.signature;
-      bump(leg.inputMint, -BigInt(x.inputAmountResult ?? leg.amount.toString()));
-      bump(leg.outputMint, BigInt(x.outputAmountResult ?? o.outAmount ?? "0"));
+      bump(leg.inputMint, -safeRawBigInt(x.inputAmountResult, leg.amount));
+      bump(leg.outputMint, safeRawBigInt(x.outputAmountResult ?? o.outAmount, 0n));
     } catch (e) {
       log.error = readableSwapError((e as Error).message || "Network error", 120);
     }
@@ -213,7 +223,17 @@ async function rebalance(enrollment: AutoEnrollment, trigger: RebalanceTrigger, 
     const info = byMint[s.outputMint];
     if (s.ok && info) meta[s.outputMint] = { id: info.id, symbol: info.symbol, name: info.name, decimals: decimalsOf(s.outputMint), image: info.image };
   }
-  return record(enrollment, trigger, { status, summary, swaps, delta, meta, month: status === "ok" ? view.month : undefined });
+  const result = await record(enrollment, trigger, { status, summary, swaps, delta, meta, month: status === "ok" ? view.month : undefined });
+  logInfo("rebalance.run", {
+    basketId: enrollment.basketId,
+    wallet: shortAddr(enrollment.walletAddress),
+    trigger,
+    status: result.status,
+    swapUsd: Math.round(result.swapUsd * 100) / 100,
+    swaps: swaps.length,
+    landed,
+  });
+  return result;
 }
 
 /**
@@ -240,7 +260,13 @@ async function record(
     if (r.status !== "skipped" || trigger === "manual") {
       const entry: RebalanceHistoryEntry = { at: now, trigger, status: r.status, summary: r.summary, swapUsd, swaps: r.swaps };
       const latest = next.history[0];
-      const repeat = latest && trigger === "cron" && latest.trigger === "cron" && latest.status === r.status && latest.summary === r.summary && r.swaps.length === 0;
+      const repeat =
+        latest &&
+        trigger === "cron" &&
+        latest.trigger === "cron" &&
+        latest.status === r.status &&
+        latest.summary === r.summary &&
+        r.swaps.length === 0;
       next.history = (repeat ? [entry, ...next.history.slice(1)] : [entry, ...next.history]).slice(0, HISTORY);
     }
     return next;

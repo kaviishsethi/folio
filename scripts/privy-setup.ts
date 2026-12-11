@@ -93,15 +93,15 @@ try {
         ],
       },
       {
-        name: "Create token accounts & Token-2022",
+        name: "Create token accounts",
         method: "signTransaction",
         action: "ALLOW",
         conditions: [
           {
             field_source: "solana_program_instruction",
             field: "programId",
-            operator: "in",
-            value: ["ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"],
+            operator: "eq",
+            value: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
           },
         ],
       },

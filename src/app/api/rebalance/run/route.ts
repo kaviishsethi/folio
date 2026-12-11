@@ -1,12 +1,19 @@
 import { HttpError, errorResponse, verifyPrivyRequest } from "@/server/privy";
+import { rateLimitResponse } from "@/server/rate-limit";
 import { listEnrollments } from "@/server/rebalance-store";
 import { runAutoRebalanceForEnrollment } from "@/server/rebalancer";
 import type { RebalanceRunResult } from "@/lib/rebalance-types";
 
 // POST /api/rebalance/run {basketId?} → rebalance one enrolled basket now, or all of this user's enabled ones.
 export async function POST(req: Request) {
+  const limitedIp = rateLimitResponse(req, { bucket: "rebalance-run-ip", limit: 20, windowMs: 60_000 });
+  if (limitedIp) return limitedIp;
+
   try {
     const { userId, wallet } = await verifyPrivyRequest(req);
+    const limitedUser = rateLimitResponse(req, { bucket: "rebalance-run-user", limit: 10, windowMs: 60_000, keySuffix: userId });
+    if (limitedUser) return limitedUser;
+
     if (!wallet) throw new HttpError(400, "No Solana account found");
     const { basketId } = (await req.json().catch(() => ({}))) as { basketId?: unknown };
     if (basketId !== undefined && typeof basketId !== "string") throw new HttpError(400, "bad basketId");

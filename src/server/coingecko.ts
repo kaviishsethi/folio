@@ -5,6 +5,15 @@ const BASE = "https://pro-api.coingecko.com/api/v3";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+class CoinGeckoHttpError extends Error {
+  constructor(
+    readonly status: number,
+    path: string,
+  ) {
+    super(`CoinGecko ${status} on ${path.split("?")[0]}`);
+  }
+}
+
 /** Bounded concurrency map so CoinGecko Pro never sees unbounded request bursts. */
 export async function cgPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
@@ -20,7 +29,7 @@ export async function cgPool<T, R>(items: T[], limit: number, fn: (item: T) => P
   return out;
 }
 
-/** CoinGecko Pro call with timeout and 429/5xx retry. The key never leaves the server. */
+/** CoinGecko Pro call with timeout and 429/5xx retry (non-429 4xx fail immediately). The key never leaves the server. */
 export async function cg<T>(path: string): Promise<T> {
   const key = process.env.COINGECKO_API_KEY;
   if (!key) throw new Error("COINGECKO_API_KEY is not set");
@@ -33,11 +42,17 @@ export async function cg<T>(path: string): Promise<T> {
       });
       if (res.ok) return (await res.json()) as T;
       if ((res.status === 429 || res.status >= 500) && attempt < 2) {
-        await sleep(500 * (attempt + 1));
+        const retryAfterSec = res.status === 429 ? Number(res.headers.get("retry-after")) : NaN;
+        const waitMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(5_000, Math.max(250, retryAfterSec * 1_000))
+            : 500 * (attempt + 1);
+        await sleep(waitMs);
         continue;
       }
-      throw new Error(`CoinGecko ${res.status} on ${path.split("?")[0]}`);
+      throw new CoinGeckoHttpError(res.status, path);
     } catch (e) {
+      if (e instanceof CoinGeckoHttpError) throw e;
       lastErr = e instanceof Error ? e : new Error(String(e));
       if (attempt < 2) {
         await sleep(500 * (attempt + 1));
@@ -56,9 +71,10 @@ async function cachedChart(id: string, days: number): Promise<[number, number][]
   return r.prices;
 }
 
-/** Daily USD prices since `fromMs`; the last point is the current price. */
+/** Daily USD prices since `fromMs`; `days` is aligned to UTC midnight so cache keys stay stable throughout the day. */
 export async function dailyPrices(id: string, fromMs: number): Promise<[number, number][]> {
-  const days = Math.max(2, Math.ceil((Date.now() - fromMs) / 86_400_000) + 1);
+  const todayStart = Math.floor(Date.now() / 86_400_000) * 86_400_000;
+  const days = Math.max(2, Math.ceil((todayStart - fromMs) / 86_400_000) + 2);
   return cachedChart(id, days);
 }
 

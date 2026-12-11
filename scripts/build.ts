@@ -1,6 +1,7 @@
 // Step 2: measure swap costs, run every basket's backtest, write data/baskets.json.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { CACHE, ROOT, cached, isCached } from "./lib/net.ts";
 import { BASKETS } from "../src/engine/baskets.ts";
 import { at } from "../src/engine/series.ts";
@@ -156,6 +157,7 @@ const out: BasketsFile = {
 const missing = [...used].filter((id) => !out.tokens[id]);
 if (missing.length) throw new Error(`no dataset entry for referenced tokens: ${missing.join(", ")}`);
 writeFileSync(join(ROOT, "data/baskets.json"), JSON.stringify(out));
+writeFileSync(join(ROOT, "data/dataset.json.gz"), gzipSync(readFileSync(join(CACHE, "dataset.json")), { level: 9 }));
 const manifest = JSON.parse(readFileSync(join(CACHE, "manifest.json"), "utf8"));
 writeFileSync(join(ROOT, "data/manifest.json"), JSON.stringify({ snapshot: manifest.snapshot, dataset: manifest.dataset, files: Object.keys(manifest.files).length, filesSha256: manifest.files }, null, 1));
 console.log(`wrote data/baskets.json (${(JSON.stringify(out).length / 1e3).toFixed(0)} kB)`);

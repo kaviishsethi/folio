@@ -7,7 +7,7 @@ import type { AutoEnrollmentPublic } from "@/lib/rebalance-types";
 export type AutoEnrollment = AutoEnrollmentPublic & { userId: string; walletId: string };
 type StoreFile = { version: 1; enrollments: Record<string, AutoEnrollment> };
 
-const FILE = path.join(process.cwd(), "data", "auto-rebalance.json");
+const storeFile = () => process.env.REBALANCE_STORE_PATH || path.join(process.cwd(), "data", "auto-rebalance.json");
 
 export const enrollmentKey = (userId: string, basketId: string) => `${userId}:${basketId}`;
 
@@ -40,7 +40,7 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
 
 async function load(): Promise<StoreFile> {
   try {
-    const j = JSON.parse(await readFile(FILE, "utf8")) as StoreFile;
+    const j = JSON.parse(await readFile(/*turbopackIgnore: true*/ storeFile(), "utf8")) as StoreFile;
     return j && typeof j.enrollments === "object" ? j : { version: 1, enrollments: {} };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, enrollments: {} };
@@ -49,10 +49,11 @@ async function load(): Promise<StoreFile> {
 }
 
 async function save(s: StoreFile): Promise<void> {
-  await mkdir(path.dirname(FILE), { recursive: true });
-  const tmp = `${FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  await writeFile(tmp, JSON.stringify(s, null, 2));
-  await rename(tmp, FILE); // atomic on the same filesystem
+  const file = storeFile();
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  await writeFile(tmp, JSON.stringify(s, null, 2), { mode: 0o600 });
+  await rename(tmp, file); // atomic on the same filesystem
 }
 
 export function listEnrollments(filter: (e: AutoEnrollment) => boolean = () => true): Promise<AutoEnrollment[]> {

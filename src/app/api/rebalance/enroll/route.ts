@@ -3,7 +3,9 @@ import { defaultDriftPct, defaultInterval } from "@/lib/rebalance-plan";
 import { isMint } from "@/server/jupiter";
 import { getLive } from "@/server/live";
 import { HttpError, errorResponse, verifyPrivyRequest } from "@/server/privy";
+import { rateLimitResponse } from "@/server/rate-limit";
 import { removeEnrollments, toPublic, updateEnrollment, type AutoEnrollment } from "@/server/rebalance-store";
+import { U64_MAX } from "@/server/tx-verify";
 
 type Body = {
   basketId?: unknown;
@@ -20,9 +22,13 @@ const isRecord = (x: unknown): x is Record<string, unknown> => !!x && typeof x =
 
 function parseAmounts(x: unknown): AutoEnrollment["amounts"] {
   if (!isRecord(x)) throw new HttpError(400, "amounts must be an object of mint → raw amount");
+  const entries = Object.entries(x);
+  if (entries.length > 50) throw new HttpError(400, "Too many tokens in amounts");
   const out: AutoEnrollment["amounts"] = {};
-  for (const [mint, v] of Object.entries(x)) {
-    if (!isMint(mint) || typeof v !== "string" || !/^\d{1,40}$/.test(v)) throw new HttpError(400, `bad amount for ${mint.slice(0, 8)}`);
+  for (const [mint, v] of entries) {
+    if (!isMint(mint) || typeof v !== "string" || !/^\d{1,20}$/.test(v) || BigInt(v) > U64_MAX) {
+      throw new HttpError(400, `bad amount for ${mint.slice(0, 8)}`);
+    }
     if (v !== "0") out[mint] = v;
   }
   return out;
@@ -31,14 +37,24 @@ function parseAmounts(x: unknown): AutoEnrollment["amounts"] {
 function parseMeta(x: unknown): AutoEnrollment["meta"] {
   if (!isRecord(x)) return {};
   const out: AutoEnrollment["meta"] = {};
-  for (const [mint, v] of Object.entries(x)) {
-    if (!isMint(mint) || !isRecord(v) || typeof v.id !== "string" || typeof v.symbol !== "string" || typeof v.decimals !== "number") continue;
+  for (const [mint, v] of Object.entries(x).slice(0, 50)) {
+    if (
+      !isMint(mint) ||
+      !isRecord(v) ||
+      typeof v.id !== "string" ||
+      typeof v.symbol !== "string" ||
+      typeof v.decimals !== "number" ||
+      !Number.isFinite(v.decimals)
+    ) {
+      continue;
+    }
+    const image = typeof v.image === "string" && /^https:\/\/[^\s]{1,492}$/i.test(v.image) ? v.image : null;
     out[mint] = {
       id: v.id.slice(0, 100),
       symbol: v.symbol.slice(0, 20),
       name: typeof v.name === "string" ? v.name.slice(0, 100) : undefined,
       decimals: Math.max(0, Math.min(18, Math.floor(v.decimals))),
-      image: typeof v.image === "string" ? v.image.slice(0, 500) : null,
+      image,
     };
   }
   return out;
@@ -47,6 +63,9 @@ function parseMeta(x: unknown): AutoEnrollment["meta"] {
 // POST /api/rebalance/enroll {basketId, enabled?, driftThresholdPct?, amounts, meta?, invested?, month?}
 // Upserts this user's enrollment; the wallet always comes from Privy, never the body.
 export async function POST(req: Request) {
+  const limited = rateLimitResponse(req, { bucket: "rebalance-enroll", limit: 30, windowMs: 60_000 });
+  if (limited) return limited;
+
   try {
     const { userId, wallet } = await verifyPrivyRequest(req);
     if (!wallet) throw new HttpError(400, "No Solana account found");
@@ -65,7 +84,9 @@ export async function POST(req: Request) {
 
     // Resolve cur.amounts inside the serialized lock so updating interval never clobbers a concurrent rebalance.
     const saved = await updateEnrollment(userId, view.id, (cur) => {
-      if (!cur && !parsedAmounts) throw new HttpError(400, "amounts required to enroll");
+      if (!cur && (!parsedAmounts || Object.keys(parsedAmounts).length === 0)) {
+        throw new HttpError(400, "At least one non-zero holding is required to enroll");
+      }
       return {
         userId,
         walletId: wallet.id,
@@ -92,6 +113,9 @@ export async function POST(req: Request) {
 
 // DELETE /api/rebalance/enroll?basketId=… or ?all=1 → removes this user's enrollment(s).
 export async function DELETE(req: Request) {
+  const limited = rateLimitResponse(req, { bucket: "rebalance-enroll", limit: 30, windowMs: 60_000 });
+  if (limited) return limited;
+
   try {
     const { userId } = await verifyPrivyRequest(req);
     const q = new URL(req.url).searchParams;

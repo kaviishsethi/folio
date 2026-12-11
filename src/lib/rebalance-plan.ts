@@ -2,7 +2,7 @@
 // Imported by both client screens and the server rebalancer so every view agrees.
 import type { TokenMeta } from "@/data/schema";
 import { weightPct } from "@/lib/format";
-import type { RebalanceInterval } from "@/lib/rebalance-types";
+import { REBALANCE_INTERVALS, type RebalanceInterval } from "@/lib/rebalance-types";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -15,6 +15,28 @@ export const DUST_USD = 0.5;
 
 export const defaultDriftPct = (kind: "fundamental" | "strategy") => (kind === "strategy" ? 4 : 2);
 export const defaultInterval = (kind: "fundamental" | "strategy"): RebalanceInterval => (kind === "strategy" ? "daily" : "monthly");
+
+const INTERVAL_MS = Object.fromEntries(REBALANCE_INTERVALS.map((i) => [i.id, i.ms])) as Record<RebalanceInterval, number>;
+const CLOCK_GRACE_MS = 60_000;
+
+/** Returns whether a scheduled cron check is due for this enrollment's chosen interval. */
+export function isIntervalDue(
+  enrollment: { interval?: RebalanceInterval; lastMonth: string; lastRebalancedAt?: string; enrolledAt: string },
+  view: { kind: "fundamental" | "strategy"; month: string },
+  nowMs = Date.now(),
+): { due: boolean; nextDueAt?: string } {
+  const interval = enrollment.interval ?? defaultInterval(view.kind);
+  // Monthly fundamentals follow the 1st-of-month snapshot cycle directly.
+  if (view.kind === "fundamental" && interval === "monthly") {
+    return { due: enrollment.lastMonth < view.month };
+  }
+  const anchorIso = enrollment.lastRebalancedAt ?? enrollment.enrolledAt;
+  const anchorMs = Date.parse(anchorIso);
+  if (!Number.isFinite(anchorMs)) return { due: true };
+  const period = INTERVAL_MS[interval] ?? INTERVAL_MS.daily;
+  if (nowMs - anchorMs >= period - CLOCK_GRACE_MS) return { due: true };
+  return { due: false, nextDueAt: new Date(anchorMs + period).toISOString() };
+}
 
 export const addRaw = (a: string | undefined, b: string | bigint) => (BigInt(a ?? "0") + BigInt(b)).toString();
 export const subRaw = (a: string | undefined, b: string | bigint) => {
