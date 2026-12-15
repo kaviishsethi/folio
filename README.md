@@ -8,6 +8,13 @@ Read the [architecture and product audit](docs/audit.md) for the evidence, desig
 
 Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data).
 
+**Live app: [folio-baskets.up.railway.app](https://folio-baskets.up.railway.app)**
+
+| | |
+|---|---|
+| ![Landing page](docs/screenshots/landing.png) | ![Explore: ten fundamental baskets and live strategies](docs/screenshots/explore.png) |
+| ![Money Makers basket: backtest, holdings and the metric behind each pick](docs/screenshots/basket.png) | ![Build: a custom strategy over Solana apps or tokenized stocks](docs/screenshots/build.png) |
+
 ## Baskets
 
 ### Monthly (point-in-time backtested)
@@ -74,12 +81,23 @@ npm run build && npm run start
 
 ### Automated rebalancing (optional)
 
-Automation requires an explicit enrollment, a Privy signer and a policy. A single local Node process owns `data/auto-rebalance.json` or the file specified by `REBALANCE_STORE_PATH`. Review the [signing and recovery limits](docs/audit.md#remaining-exposure) and [Privy setup](docs/privy-setup.md) before running these commands.
+Automation requires an explicit enrollment, a Privy signer and a policy. A single Node process owns `data/auto-rebalance.json` or the file specified by `REBALANCE_STORE_PATH`. Review the [signing and recovery limits](docs/audit.md#remaining-exposure) and [Privy setup](docs/privy-setup.md) before running these commands.
 
 ```bash
 npm run privy:setup          # registers Key Quorum + Jupiter-only Solana policy
 npm run rebalance:run        # runs due enrollments against the local app
 ```
+
+`rebalance:run` calls `POST /api/rebalance/cron`; schedule it every 15 minutes. Each enrollment trades only when its own timing is due and its weights have drifted past the threshold.
+
+### Deploy (Railway)
+
+The live app runs on [Railway](https://railway.com) as two services:
+
+- **web**: this repo, built with `npm run build` and started with `npm start`, health-checked at `/api/health`. Variables are the ones in `.env.example`, plus `REBALANCE_STORE_PATH=/store/auto-rebalance.json` on a mounted volume at `/store`, so enrollments survive redeploys.
+- **rebalance-cron**: a cron service (`*/15 * * * *`) that sends `POST /api/rebalance/cron` with the `REBALANCE_CRON_SECRET` bearer token.
+
+Add the deployed origin to the Privy app's allowed origins.
 
 ### Data pipeline
 
@@ -144,7 +162,8 @@ Everything here was built in the Dec 1–15, 2026 hackathon window:
 ## How Solana is used
 
 - **Wallets:** Solana wallet adapter for installed Wallet Standard wallets (Phantom, Solflare, Backpack), or a Privy embedded wallet.
-- **Balances and mint checks over RPC:** `getTokenAccountsByOwner` across the SPL Token and Token-2022 programs for positions; `getMultipleAccounts` in the data pipeline to read each xStock mint's Token-2022 extensions (`ScaledUiAmountConfig`, permanent delegate, pausable) and freeze authority.
+- **Balances and mint checks over RPC:** `getBalance` and `getTokenAccountsByOwner` across the SPL Token and Token-2022 programs for positions; `getMultipleAccounts` in the data pipeline to read each xStock mint's Token-2022 extensions (`ScaledUiAmountConfig`, permanent delegate, pausable) and freeze authority; `getTokenSupply` for supply checks.
+- **Funding:** a connected wallet can send SOL or USDC to the embedded wallet. The server builds the transfer (creating the USDC token account if needed) on a fresh `getLatestBlockhash`, the user signs it, and folio checks its destination and instructions before relaying it with `sendTransaction` and confirms it with `getSignatureStatuses`.
 - **Swaps:** Jupiter Swap V2 `/order` and `/execute`, with batch signing for manual orders and sequential settlement.
 - **Receipts:** each transaction links to Solscan.
 
