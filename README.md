@@ -8,7 +8,7 @@ For a Solana holder who wants exposure to the ecosystem without picking coins on
 
 **CoinGecko is the market-data layer behind every number:** each price, market cap, volume history, holder count, liquidity check and live strategy comes from the CoinGecko API. DefiLlama (protocol revenue) and SEC EDGAR (company filings) supply only the revenue or earnings figure that a market cap is divided by.
 
-The result that matters: from May 2024 to December 2026, while SOL fell 54% and an equal-weight mix of every eligible app token fell 84%, **Money Makers lost 3% after costs and finished ahead of all 500 random baskets**. Baskets that failed are shown too.
+The result that matters: from May 2024 to December 2026, while SOL fell 53–67% and an equal-weight mix of every eligible app token fell 84%, **Money Makers finished 15–51 points ahead of SOL after costs on every rebalance day we tested (median about 32)**. On the published 1st-of-month schedule it lost 3% against SOL's −54% and beat all 500 random baskets. Baskets that failed are shown too.
 
 Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data).
 
@@ -83,7 +83,18 @@ These rank today's CoinGecko data. They have no point-in-time backtest yet; thei
 
 **Robustness and limits, stated up front:**
 
-- **Rebalance day.** The table rebalances on the 1st of each month. Starting the same monthly schedule on other days of the month moves Money Makers between about −3% and −45% (SOL −53% to −67% over the same windows), so −3% is its best case. It stayed ahead of SOL on every start day we tested. Stock Money Makers is stable at −8% to −19%. Fee Yield and Fee Giants roughly track SOL.
+- **Rebalance day.** The table rebalances on the 1st of each month. We re-ran the same monthly schedule starting 1, 3, 7, 14 and 21 days later:
+
+  | Start | Money Makers | SOL, same window | Lead over SOL |
+  |---|---|---|---|
+  | 1st (published) | −3% | −54% | 51 points |
+  | +1 day | −21% | −56% | 35 points |
+  | +3 days | −44% | −59% | 15 points |
+  | +7 days | −45% | −60% | 15 points |
+  | +14 days | −30% | −58% | 28 points |
+  | +21 days | −19% | −67% | 48 points |
+
+  The absolute return depends on the start day; the lead over SOL holds on every one. Stock Money Makers is stable at −8% to −19% across the same start days. Fee Yield and Fee Giants roughly track SOL.
 - **Small pools early.** In the first months of the DefiLlama baskets only 5–8 tokens were eligible, so early random baskets differ from the basket mostly in weights, not selection.
 - **SOL parking.** When fewer than 6 tokens score above zero, the unused weight sits in SOL; random baskets do not. This flatters Rising Fast, which held SOL often; it barely affects Money Makers, Fee Yield or Holder Yield.
 - **Revenue data.** DefiLlama backfills revenue when it adds an app, so some revenue is visible earlier than it was in reality. Days DefiLlama does not report are treated as zero revenue.
