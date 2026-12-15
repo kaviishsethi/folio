@@ -8,7 +8,7 @@ For a Solana holder who wants exposure to the ecosystem without picking coins on
 
 **CoinGecko is the market-data layer behind every number:** each price, market cap, volume history, holder count, liquidity check and live strategy comes from the CoinGecko API. DefiLlama (protocol revenue) and SEC EDGAR (company filings) supply only the revenue or earnings figure that a market cap is divided by.
 
-The result that matters: from May 2024 to December 2026, while SOL fell 53–67% and an equal-weight mix of every eligible app token fell 84%, **Money Makers finished 15–51 points ahead of SOL after costs on every rebalance day we tested (median about 32)**. On the published 1st-of-month schedule it lost 3% against SOL's −54% and beat all 500 random baskets. Baskets that failed are shown too.
+The result that matters: from May 2024 to December 2026, a bear market in which the average Solana app token lost 84% (equal-weight mix of every eligible token) and SOL fell 53–67%, **Money Makers finished 15–51 points ahead of SOL after costs on every rebalance day we tested (median about 32)**. On the published 1st-of-month schedule it lost 3% against SOL's −54% and beat all 500 random baskets. Baskets that failed are shown too.
 
 Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data).
 
