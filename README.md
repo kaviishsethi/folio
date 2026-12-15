@@ -1,14 +1,26 @@
 # folio
 
-Non-custodial Solana investment baskets, in two universes that are never mixed: **Solana app baskets** picked by protocol fundamentals (DefiLlama + CoinGecko API) and **tokenized stock baskets** picked by company fundamentals (SEC EDGAR + CoinGecko API). Plus 10 live CoinGecko strategies and a custom strategy builder (`/build`) for either universe.
+**Index investing on Solana: baskets picked by real revenue, not hype.**
 
-Review a basket, approve a batch of Jupiter swaps and track confirmed purchases in your wallet. Individual swaps settle separately. Privy embedded wallets can opt into delegated rebalancing.
+**Live app: [folio-baskets.up.railway.app](https://folio-baskets.up.railway.app) · Demo video: [youtu.be/EfXaAxSKQ18](https://youtu.be/EfXaAxSKQ18)**
 
-Read the [architecture and product audit](docs/audit.md) for the evidence, design decisions and remaining risks. The [glossary](GLOSSARY.md) defines the return series and wallet records.
+For a Solana holder who wants exposure to the ecosystem without picking coins on vibes. Folio ranks 77 Solana app tokens and 106 tokenized US stocks (BackedFi xStocks) on fundamentals, shows an after-cost, point-in-time backtest against SOL and 500 random baskets, and buys the basket into your own wallet through Jupiter. App tokens and stocks are never mixed in one basket.
+
+**CoinGecko is the market-data layer behind every number:** each price, market cap, volume history, holder count, liquidity check and live strategy comes from the CoinGecko API. DefiLlama (protocol revenue) and SEC EDGAR (company filings) supply only the revenue or earnings figure that a market cap is divided by.
+
+The result that matters: from May 2024 to December 2026, while SOL fell 54% and an equal-weight mix of every eligible app token fell 84%, **Money Makers lost 3% after costs and finished ahead of all 500 random baskets**. Baskets that failed are shown too.
 
 Entry for Long Tail: a CoinGecko API Hackathon on Solana, [Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data).
 
-**Live app: [folio-baskets.up.railway.app](https://folio-baskets.up.railway.app)**
+## For judges: 2 minutes
+
+1. Open [Money Makers](https://folio-baskets.up.railway.app/b/money-makers): the backtest against SOL, the random-basket result, and the metric behind each pick.
+2. Open [Stock Growth](https://folio-baskets.up.railway.app/b/stock-growth): a basket that lost to its benchmark and beat only 3% of random baskets. It stays on the table.
+3. Open [Build](https://folio-baskets.up.railway.app/build): write your own rule over Solana apps or tokenized stocks and backtest it on the same engine.
+4. Open a live CoinGecko strategy, e.g. [Solana Memes](https://folio-baskets.up.railway.app/b/solana-memes), refreshed every 15 minutes.
+5. Check [`/api/health`](https://folio-baskets.up.railway.app/api/health): dataset snapshot and configured services.
+
+Then read [Are the numbers right?](#are-the-numbers-right) and [Is the risk handled?](#is-the-risk-handled) below. The [architecture and product audit](docs/audit.md) has the full evidence and remaining risks, and the [glossary](GLOSSARY.md) defines the return series and wallet records.
 
 | | |
 |---|---|
@@ -53,10 +65,40 @@ Backtest (snapshot 2026-12-10, net of a 0.48% one-way Jupiter swap cost: the 75t
 
 Evidence, issuer choice (BackedFi xStocks over Ondo Global Markets and Backpack Securities), fundamentals source (SEC EDGAR over Yahoo Finance) and cut strategies (Shrinkers, Crowd Favorites): [docs/data-checks.md](docs/data-checks.md).
 
-### Live CoinGecko Strategies (refreshed every 15m · onchain liquidity checked)
+### Live CoinGecko Strategies (refreshed every 15m · onchain liquidity checked · not backtested)
+
+These rank today's CoinGecko data. They have no point-in-time backtest yet; their 30-day chart applies today's picks to past prices and is labelled as such in the app.
 
 - **Signals:** Trending on Solana, Crowd Bullish, Relative Strength, Net Buyer Flow, Fair Float, TVL Value, Capital Efficiency
 - **Sectors:** Solana DeFi, Solana AI & DePIN, Solana Memes
+
+## Are the numbers right?
+
+- **Point in time.** Each monthly rebalance uses only data dated on or before that day. CoinGecko `market_chart` market caps are recorded daily, so the denominator is what was known then. SEC EDGAR facts are used only from their `filed` date, with the latest restatement per period.
+- **Dead tokens included.** Delisted tokens (8 Solana apps, 11 xStocks) come from CoinGecko's inactive coin list, so the backtest does not only see survivors. A token with no price for 30 days is valued at zero.
+- **Costs from real quotes.** Every trade is charged 0.48% one way: the 75th percentile of Jupiter round-trip quotes at $1,000 across 22 liquid Solana app tokens, deliberately worse than a typical token today.
+- **A control, not just a benchmark.** Each basket is compared with SOL, with an equal-weight mix of every eligible token, and with 500 random baskets drawn each month from the same eligible pool under the same top-6, 25%-cap and cost rules.
+- **Reproducible.** The published numbers replay from one snapshot whose SHA-256 is checked before every build (`data/manifest.json`).
+- **Metrics that failed data checks were cut**, not tuned: fully diluted value (rebuilt history is wrong for inflating and burning tokens) and Shrinkers (supply moves were mostly CoinGecko recounts). See [docs/data-checks.md](docs/data-checks.md).
+
+**Robustness and limits, stated up front:**
+
+- **Rebalance day.** The table rebalances on the 1st of each month. Starting the same monthly schedule on other days of the month moves Money Makers between about −3% and −45% (SOL −53% to −67% over the same windows), so −3% is its best case. It stayed ahead of SOL on every start day we tested. Stock Money Makers is stable at −8% to −19%. Fee Yield and Fee Giants roughly track SOL.
+- **Small pools early.** In the first months of the DefiLlama baskets only 5–8 tokens were eligible, so early random baskets differ from the basket mostly in weights, not selection.
+- **SOL parking.** When fewer than 6 tokens score above zero, the unused weight sits in SOL; random baskets do not. This flatters Rising Fast, which held SOL often; it barely affects Money Makers, Fee Yield or Holder Yield.
+- **Revenue data.** DefiLlama backfills revenue when it adds an app, so some revenue is visible earlier than it was in reality. Days DefiLlama does not report are treated as zero revenue.
+- **Flat cost.** One cost rate for every token and every year; it does not scale with trade size or per-token depth.
+- **Short stock history.** The tokenized stock baskets cover 15 rebalances in one market regime.
+
+## Is the risk handled?
+
+- **Non-custodial by default.** You review the basket and approve the swaps in your own wallet. Folio never holds funds.
+- **Nothing partial is submitted.** If any leg of a basket fails to get a Jupiter quote, the whole batch stops before signing.
+- **Fills are recorded only when they settle.** A position is credited only after a matching input, a reported output, a valid signature and a successful settlement. An uncertain outcome prompts a wallet review instead of a retry.
+- **Liquidity gates.** A token needs $1M+ 30-day average daily volume and 90 days of price history to be picked, and no token can exceed 25% of a basket.
+- **Delegated rebalancing is opt-in and revocable.** It needs an explicit enrollment, a Privy signer and a policy that allows only Jupiter, compute-budget and token-account instructions. The server also checks the fee payer, allowed programs, closed-account destinations and SOL wrapping before signing. An enrollment is re-checked before signing and before sending, and a pending swap pauses automation until it is reconciled.
+- **Issuer risk disclosed.** Every xStock is a Token-2022 mint whose issuer holds a freeze authority, a permanent delegate (can move or burn any balance) and a pause switch. xStocks are offered under Regulation S to non-U.S. persons only.
+- **Known gaps.** Swaps use Jupiter's default slippage; there is no separate check of the quote against the CoinGecko price yet. The signer policy limits programs, not output destinations or amounts, so delegated signing needs independent review before unattended use with real funds. Details in [docs/audit.md](docs/audit.md#remaining-exposure).
 
 ## Run locally
 
@@ -72,10 +114,11 @@ npm run dev                  # http://localhost:3000
 Health & verification:
 
 ```bash
+npm run build                # generates Next's route types; run before typecheck
 npm run typecheck
 npm run lint
 npm test
-npm run build && npm run start
+npm run start
 # GET http://localhost:3000/api/health
 ```
 
